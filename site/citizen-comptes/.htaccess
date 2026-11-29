@@ -1,3 +1,0 @@
-# Dossier privé : base de données et réglages, jamais accessible depuis le web.
-Require all denied
-Deny from all

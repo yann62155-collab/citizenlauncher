@@ -194,7 +194,12 @@ pub fn big_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Respons
         ));
     }
     let col = if enabled { PARCHMENT } else { MUTED };
-    shadow_text(p, rect.center(), Align2::CENTER_CENTER, text, title_font(28.0), col);
+    let size = match text.chars().count() {
+        0..=16 => 28.0,
+        17..=26 => 23.0,
+        _ => 19.0,
+    };
+    shadow_text(p, rect.center(), Align2::CENTER_CENTER, text, title_font(size), col);
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {

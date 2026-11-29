@@ -1,4 +1,4 @@
-//! Code commun au launcher et à l'installateur Citizen.
+//! Installateur Citizen : détecte les launchers Minecraft et y installe Citizen.
 
 pub mod config;
 pub mod net;
@@ -6,11 +6,8 @@ pub mod java;
 pub mod minecraft;
 pub mod updater;
 pub mod servers;
-pub mod auth;
-pub mod citizen_api;
 pub mod targets;
 pub mod theme;
-pub mod status;
 pub mod install_ui;
 
 use std::sync::{Arc, Mutex};
@@ -22,8 +19,6 @@ pub struct ProgressState {
     pub done: u64,
     pub total: u64,
     pub log: Vec<String>,
-    pub finished: bool,
-    pub error: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -42,11 +37,7 @@ impl Progress {
         p.total = 0;
     }
     pub fn log(&self, s: impl Into<String>) {
-        let mut p = self.0.lock().unwrap();
-        p.log.push(s.into());
-        if p.log.len() > 400 {
-            p.log.drain(0..100);
-        }
+        self.0.lock().unwrap().log.push(s.into());
     }
     pub fn set_total(&self, t: u64) {
         let mut p = self.0.lock().unwrap();
@@ -55,14 +46,6 @@ impl Progress {
     }
     pub fn inc(&self, n: u64) {
         self.0.lock().unwrap().done += n;
-    }
-    pub fn finish(&self, err: Option<String>) {
-        let mut p = self.0.lock().unwrap();
-        p.finished = true;
-        if let Some(e) = &err {
-            p.log.push(format!("ERREUR : {e}"));
-        }
-        p.error = err;
     }
     pub fn snapshot(&self) -> ProgressState {
         self.0.lock().unwrap().clone()

@@ -1,30 +1,34 @@
-//! Détection des launchers installés et installation de Citizen dans chacun.
+//! Recherche de tous les launchers Minecraft du PC et installation de Citizen dans celui choisi.
 
-use crate::{config, java, minecraft, net, servers, updater, Progress};
-use anyhow::{Context, Result};
+use crate::{config, java, minecraft, servers, updater, Progress};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    CitizenLauncher,
     Official,
-    Prism,
+    /// Prism Launcher, PolyMC, PollyMC, MultiMC, UltimMC (même format d'instance).
+    MultiMcFamily,
     CurseForge,
     Modrinth,
     GdLauncher,
     AtLauncher,
-    Az,
+    /// Fichier modpack pour un launcher non détecté.
+    OtherPack,
+    /// Launcher incompatible avec NeoForge (AZ, Lunar, Badlion, Feather).
+    Incompatible,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Support {
     /// Tout est fait automatiquement.
     Auto,
-    /// On crée un fichier modpack que le joueur importe en 1 clic.
+    /// Fichier modpack créé et ouvert : le joueur confirme l'import.
     Import,
-    /// Launcher incompatible avec les mods NeoForge.
+    /// Impossible (le launcher ne charge pas NeoForge).
     None,
 }
 
@@ -32,11 +36,29 @@ pub enum Support {
 pub struct Target {
     pub kind: Kind,
     pub label: String,
+    /// Dossier de données du launcher (ou dossier des instances pour la famille MultiMC).
     pub path: PathBuf,
+    /// Programme du launcher, pour l'ouvrir après l'installation.
+    pub exe: Option<PathBuf>,
     pub support: Support,
     pub note: String,
-    /// Faux pour l'entrée générique « Autre launcher » (pas détectée sur le PC).
-    pub detected: bool,
+    /// Dernière utilisation estimée (date de modification de ses fichiers).
+    pub last_used: Option<SystemTime>,
+    /// Citizen semble déjà installé dans ce launcher.
+    pub installed: bool,
+}
+
+impl Target {
+    pub fn last_used_text(&self) -> Option<String> {
+        let t = self.last_used?;
+        let days = SystemTime::now().duration_since(t).ok()?.as_secs() / 86400;
+        Some(match days {
+            0 => "utilisé aujourd'hui".into(),
+            1 => "utilisé hier".into(),
+            d if d < 60 => format!("utilisé il y a {d} jours"),
+            d => format!("utilisé il y a {} mois", d / 30),
+        })
+    }
 }
 
 fn home() -> PathBuf {
@@ -45,170 +67,328 @@ fn home() -> PathBuf {
 fn local() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(config::appdata)
 }
+fn env_dir(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var).map(PathBuf::from)
+}
 
-/// Dossier des instances Prism / PolyMC / PollyMC (lit InstanceDir dans le .cfg).
+fn mtime(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+fn newest(paths: &[PathBuf]) -> Option<SystemTime> {
+    paths.iter().filter_map(|p| mtime(p)).max()
+}
+fn first_file(c: &[PathBuf]) -> Option<PathBuf> {
+    c.iter().find(|p| p.is_file()).cloned()
+}
+
+/// Dossier des instances d'un launcher de la famille MultiMC (lit InstanceDir dans le .cfg).
 fn mmc_instances(dir: &Path, cfg_name: &str) -> PathBuf {
     let cfg = std::fs::read_to_string(dir.join(cfg_name)).unwrap_or_default();
     for line in cfg.lines() {
         if let Some(v) = line.strip_prefix("InstanceDir=") {
-            let p = PathBuf::from(v.trim());
-            return if p.is_absolute() { p } else { dir.join(p) };
+            let v = v.trim().trim_matches('"');
+            if !v.is_empty() {
+                let p = PathBuf::from(v);
+                return if p.is_absolute() { p } else { dir.join(p) };
+            }
         }
     }
     dir.join("instances")
 }
 
+/// Cherche tous les launchers Minecraft connus. Les compatibles d'abord, du plus récemment utilisé au plus ancien.
 pub fn detect() -> Vec<Target> {
     let ad = config::appdata();
-    let mut t = vec![Target {
-        kind: Kind::CitizenLauncher,
-        label: "Launcher Citizen (recommandé)".into(),
-        path: local().join("Programs").join("Citizen"),
-        support: Support::Auto,
-        note: "Connexion Microsoft, mises à jour et serveur intégrés. Rien à régler.".into(),
-        detected: true,
-    }];
+    let mut t: Vec<Target> = vec![];
 
+    // Launcher officiel (version classique ou application Xbox / Microsoft Store)
     let mc = ad.join(".minecraft");
-    if mc.join("launcher_profiles.json").is_file()
-        || mc.join("launcher_profiles_microsoft_store.json").is_file()
-        || mc.is_dir()
-    {
+    let profiles = [mc.join("launcher_profiles.json"), mc.join("launcher_profiles_microsoft_store.json")];
+    if profiles.iter().any(|p| p.is_file()) || mc.join("versions").is_dir() {
+        let pf = env_dir("ProgramFiles(x86)").unwrap_or_else(|| PathBuf::from("C:\\Program Files (x86)"));
+        let pf64 = env_dir("ProgramFiles").unwrap_or_else(|| PathBuf::from("C:\\Program Files"));
+        let exe = first_file(&[
+            pf.join("Minecraft Launcher").join("MinecraftLauncher.exe"),
+            pf64.join("Minecraft Launcher").join("MinecraftLauncher.exe"),
+            local().join("Programs").join("Minecraft Launcher").join("MinecraftLauncher.exe"),
+        ]);
+        let installed = profiles.iter().any(|p| std::fs::read_to_string(p).map(|s| s.contains("\"citizen\"")).unwrap_or(false));
         t.push(Target {
             kind: Kind::Official,
             label: "Launcher officiel Minecraft".into(),
+            last_used: newest(&[profiles[0].clone(), profiles[1].clone(), mc.join("logs").join("latest.log")]),
             path: mc,
+            exe,
             support: Support::Auto,
-            note: "Ajoute un profil « Citizen ». Ferme le launcher officiel avant d'installer.".into(),
-            detected: true,
+            note: "Installe NeoForge et ajoute un profil « Citizen » qui a son propre dossier de mods.".into(),
+            installed,
         });
     }
-    for (name, cfg) in [("PrismLauncher", "prismlauncher.cfg"), ("PolyMC", "polymc.cfg"), ("PollyMC", "pollymc.cfg")] {
-        let d = ad.join(name);
-        if d.is_dir() {
-            t.push(Target {
-                kind: Kind::Prism,
-                label: format!("{name}"),
-                path: mmc_instances(&d, cfg),
-                support: Support::Auto,
-                note: "Crée une instance « Citizen » prête à jouer.".into(),
-                detected: true,
-            });
+
+    // Famille MultiMC : données dans %APPDATA% (installés) ou dossiers portables.
+    let mut mmc: Vec<(String, PathBuf, &str, Vec<PathBuf>)> = vec![
+        ("Prism Launcher".into(), ad.join("PrismLauncher"), "prismlauncher.cfg",
+            vec![local().join("Programs").join("PrismLauncher").join("prismlauncher.exe"), ad.join("PrismLauncher").join("prismlauncher.exe")]),
+        ("PolyMC".into(), ad.join("PolyMC"), "polymc.cfg",
+            vec![local().join("Programs").join("PolyMC").join("polymc.exe"), ad.join("PolyMC").join("polymc.exe")]),
+        ("PollyMC".into(), ad.join("PollyMC"), "pollymc.cfg",
+            vec![local().join("Programs").join("PollyMC").join("pollymc.exe"), ad.join("PollyMC").join("pollymc.exe")]),
+    ];
+    // MultiMC / UltimMC / Prism portable : on regarde les emplacements habituels.
+    let portable_roots = [
+        home(),
+        home().join("Desktop"),
+        home().join("Bureau"),
+        home().join("Downloads"),
+        home().join("Documents"),
+        local().join("Programs"),
+        PathBuf::from("C:\\"),
+        PathBuf::from("C:\\Games"),
+        PathBuf::from("D:\\"),
+        PathBuf::from("D:\\Games"),
+    ];
+    for root in portable_roots {
+        for (name, cfg, exe) in [
+            ("MultiMC", "multimc.cfg", "MultiMC.exe"),
+            ("UltimMC", "ultimmc.cfg", "UltimMC.exe"),
+            ("PrismLauncher", "prismlauncher.cfg", "prismlauncher.exe"),
+        ] {
+            let d = root.join(name);
+            if d.join(exe).is_file() && d.join(cfg).is_file() {
+                mmc.push((format!("{name} (portable)"), d.clone(), cfg, vec![d.join(exe)]));
+            }
         }
     }
+    for (label, dir, cfg, exes) in mmc {
+        if !dir.join(cfg).is_file() && !dir.join("instances").is_dir() {
+            continue;
+        }
+        if t.iter().any(|x| x.kind == Kind::MultiMcFamily && x.path == mmc_instances(&dir, cfg)) {
+            continue;
+        }
+        let inst = mmc_instances(&dir, cfg);
+        t.push(Target {
+            kind: Kind::MultiMcFamily,
+            label,
+            installed: inst.join("Citizen").join("mmc-pack.json").is_file(),
+            last_used: newest(&[dir.join(cfg), dir.join("logs"), inst.clone()]),
+            path: inst,
+            exe: first_file(&exes),
+            support: Support::Auto,
+            note: "Crée une instance « Citizen » qui rejoint directement le serveur.".into(),
+        });
+    }
+
+    // CurseForge
+    let cf_exe = first_file(&[local().join("Programs").join("CurseForge Windows").join("CurseForge.exe")]);
     let cf = home().join("curseforge").join("minecraft");
-    if cf.is_dir() || local().join("Programs").join("CurseForge Windows").is_dir() {
+    if cf.is_dir() || cf_exe.is_some() {
         t.push(Target {
             kind: Kind::CurseForge,
             label: "CurseForge".into(),
+            last_used: newest(&[cf.join("Instances"), cf.clone()]),
+            installed: cf.join("Instances").join("Citizen").is_dir(),
             path: cf,
+            exe: cf_exe,
             support: Support::Import,
-            note: "Crée Citizen.zip sur ton Bureau : dans CurseForge, Créer un profil > Importer.".into(),
-            detected: true,
+            note: "Crée Citizen.zip sur ton Bureau et ouvre CurseForge : Créer un profil → Importer → Citizen.zip.".into(),
         });
     }
+
+    // Modrinth App
     for name in ["ModrinthApp", "com.modrinth.theseus"] {
         let d = ad.join(name);
         if d.is_dir() {
             t.push(Target {
                 kind: Kind::Modrinth,
                 label: "Modrinth App".into(),
+                last_used: newest(&[d.join("app.db"), d.join("profiles"), d.clone()]),
+                installed: d.join("profiles").join("Citizen").is_dir(),
+                exe: first_file(&[
+                    local().join("Modrinth App").join("Modrinth App.exe"),
+                    local().join("Programs").join("Modrinth App").join("Modrinth App.exe"),
+                ]),
                 path: d,
                 support: Support::Import,
-                note: "Crée Citizen.mrpack sur ton Bureau et l'ouvre dans Modrinth App.".into(),
-                detected: true,
+                note: "Crée Citizen.mrpack et l'ouvre dans Modrinth App : il reste à cliquer sur Installer.".into(),
             });
             break;
         }
     }
+
+    // GDLauncher
     for name in ["gdlauncher_carbon", "gdlauncher_next"] {
         let d = ad.join(name);
         if d.is_dir() {
             t.push(Target {
                 kind: Kind::GdLauncher,
                 label: "GDLauncher".into(),
+                last_used: mtime(&d),
+                installed: false,
+                exe: first_file(&[local().join("Programs").join("gdlauncher-carbon").join("GDLauncher.exe")]),
                 path: d,
                 support: Support::Import,
-                note: "Crée Citizen.zip sur ton Bureau : dans GDLauncher, Ajouter une instance > Importer.".into(),
-                detected: true,
+                note: "Crée Citizen.zip sur ton Bureau : dans GDLauncher, Ajouter une instance → Importer.".into(),
             });
             break;
         }
     }
+
+    // ATLauncher
     let atl = ad.join("ATLauncher");
     if atl.is_dir() {
         t.push(Target {
             kind: Kind::AtLauncher,
             label: "ATLauncher".into(),
+            last_used: newest(&[atl.join("configs"), atl.join("instances")]),
+            installed: atl.join("instances").join("Citizen").is_dir(),
+            exe: first_file(&[atl.join("ATLauncher.exe")]),
             path: atl,
             support: Support::Import,
-            note: "Crée Citizen.zip sur ton Bureau : dans ATLauncher, Instances > Importer.".into(),
-            detected: true,
+            note: "Crée Citizen.zip sur ton Bureau : dans ATLauncher, Instances → Importer.".into(),
         });
     }
-    let az_candidates = [
-        ad.join(".azclient"),
-        ad.join(".azlauncher"),
-        ad.join("AZ Launcher"),
-        local().join("Programs").join("AZ Launcher"),
-        local().join("Programs").join("az-launcher"),
+
+    // Launchers qui ne chargent pas NeoForge
+    let incompatibles: [(&str, Vec<PathBuf>); 4] = [
+        ("AZ Launcher", vec![ad.join(".azclient"), ad.join(".azlauncher"), ad.join("AZ Launcher"), local().join("Programs").join("AZ Launcher")]),
+        ("Lunar Client", vec![home().join(".lunarclient")]),
+        ("Badlion Client", vec![ad.join("Badlion Client"), local().join("Programs").join("Badlion Client")]),
+        ("Feather Client", vec![ad.join(".feather"), local().join("Programs").join("feather-launcher")]),
     ];
-    if let Some(p) = az_candidates.iter().find(|p| p.exists()) {
-        t.push(Target {
-            kind: Kind::Az,
-            label: "AZ Launcher".into(),
-            path: p.clone(),
-            support: Support::None,
-            note: "AZ Launcher ne charge pas les mods NeoForge de Citizen. Choisis le Launcher Citizen.".into(),
-            detected: true,
-        });
+    for (name, paths) in incompatibles {
+        if let Some(p) = paths.iter().find(|p| p.exists()) {
+            t.push(Target {
+                kind: Kind::Incompatible,
+                label: name.into(),
+                path: p.clone(),
+                exe: None,
+                support: Support::None,
+                note: format!("{name} ne charge pas les mods NeoForge de Citizen. Choisis un autre launcher de la liste."),
+                last_used: None,
+                installed: false,
+            });
+        }
     }
+
+    // Toujours possible : un fichier modpack universel.
     t.push(Target {
-        kind: Kind::CurseForge,
+        kind: Kind::OtherPack,
         label: "Autre launcher (fichier modpack)".into(),
         path: PathBuf::new(),
+        exe: None,
         support: Support::Import,
-        note: "Crée Citizen.zip sur ton Bureau, à importer dans n'importe quel launcher compatible CurseForge.".into(),
-        detected: false,
+        note: "Crée Citizen.zip sur ton Bureau, à importer dans tout launcher compatible CurseForge.".into(),
+        last_used: None,
+        installed: false,
     });
+
+    // Tri : automatique > import > incompatible ; puis le plus récemment utilisé.
+    let rank = |x: &Target| match (x.kind, x.support) {
+        (Kind::OtherPack, _) => 3,
+        (_, Support::Auto) => 0,
+        (_, Support::Import) => 1,
+        (_, Support::None) => 4,
+    };
+    t.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.last_used.cmp(&a.last_used)));
     t
 }
 
-/// Index proposé par défaut : le launcher du joueur s'il en a un, sinon le premier.
+/// Index proposé par défaut : le launcher compatible le plus récemment utilisé.
 pub fn default_choice(t: &[Target]) -> usize {
     t.iter()
-        .position(|x| x.detected && x.kind != Kind::CitizenLauncher && x.support != Support::None)
+        .enumerate()
+        .filter(|(_, x)| x.support != Support::None && x.kind != Kind::OtherPack)
+        .max_by_key(|(_, x)| (x.last_used, x.support == Support::Auto))
+        .map(|(i, _)| i)
         .unwrap_or(0)
 }
 
-/// Installe Citizen pour la cible choisie. Renvoie un message final pour le joueur.
-pub fn install(target: &Target, progress: &Progress) -> Result<String> {
-    match target.kind {
-        Kind::CitizenLauncher => install_citizen_launcher(target, progress),
-        Kind::Official => install_official(&target.path, progress),
-        Kind::Prism => install_prism(&target.path, progress),
-        Kind::CurseForge | Kind::GdLauncher | Kind::AtLauncher => {
-            let p = build_curseforge_zip(progress)?;
-            let _ = open::that(p.parent().unwrap_or(&p));
-            Ok(format!("{} est prêt. {}", p.display(), target.note))
+/// Le launcher est-il ouvert ? (Windows) — le launcher officiel réécrit ses profils en se fermant.
+pub fn is_running(target: &Target) -> bool {
+    #[cfg(windows)]
+    {
+        let names: &[&str] = match target.kind {
+            Kind::Official => &["MinecraftLauncher.exe", "Minecraft.exe"],
+            _ => &[],
+        };
+        for n in names {
+            let mut c = std::process::Command::new("tasklist");
+            c.args(["/FI", &format!("IMAGENAME eq {n}"), "/NH"]);
+            minecraft::hide_window(&mut c);
+            if let Ok(o) = c.output() {
+                if String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&n.to_lowercase()) {
+                    return true;
+                }
+            }
         }
-        Kind::Modrinth => {
-            let p = build_mrpack(progress)?;
-            let _ = open::that(&p);
-            Ok(format!("{} est prêt et va s'ouvrir dans Modrinth App. Clique sur « Installer ».", p.display()))
-        }
-        Kind::Az => anyhow::bail!("{}", target.note),
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        false
     }
 }
 
-fn now_iso() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+/// Résultat d'une installation.
+pub struct Done {
+    pub message: String,
+    /// Fichier créé (modpack) à ouvrir ou montrer.
+    pub file: Option<PathBuf>,
+}
+
+/// Installe Citizen pour la cible choisie.
+pub fn install(target: &Target, progress: &Progress) -> Result<Done> {
+    match target.kind {
+        Kind::Official => install_official(&target.path, progress),
+        Kind::MultiMcFamily => install_mmc(&target.path, &target.label, progress),
+        Kind::CurseForge | Kind::GdLauncher | Kind::AtLauncher | Kind::OtherPack => {
+            let p = build_curseforge_zip(&desktop(), progress)?;
+            if let Some(exe) = &target.exe {
+                let _ = std::process::Command::new(exe).spawn();
+            }
+            Ok(Done { message: format!("Citizen.zip est prêt sur ton Bureau. {}", target.note), file: Some(p) })
+        }
+        Kind::Modrinth => {
+            let p = build_mrpack(&desktop(), progress)?;
+            let _ = open::that(&p);
+            Ok(Done {
+                message: "Citizen.mrpack est prêt et s'ouvre dans Modrinth App : clique sur « Installer ».".into(),
+                file: Some(p),
+            })
+        }
+        Kind::Incompatible => bail!("{}", target.note),
+    }
+}
+
+/// Ouvre le launcher (et lance directement Citizen pour la famille MultiMC).
+pub fn open_launcher(target: &Target, file: Option<&Path>) {
+    match (target.kind, &target.exe) {
+        (Kind::MultiMcFamily, Some(exe)) => {
+            let _ = std::process::Command::new(exe).args(["--launch", "Citizen"]).spawn();
+        }
+        (_, Some(exe)) => {
+            let _ = std::process::Command::new(exe).spawn();
+        }
+        (Kind::Official, None) => {
+            // Version Xbox / Microsoft Store.
+            let _ = std::process::Command::new("explorer.exe")
+                .arg("shell:AppsFolder\\Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft")
+                .spawn();
+        }
+        _ => {
+            if let Some(f) = file {
+                let _ = open::that(f.parent().unwrap_or(f));
+            }
+        }
+    }
+}
+
+pub fn now_iso() -> String {
+    let secs = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let days = secs.div_euclid(86400);
     let rem = secs.rem_euclid(86400);
-    // Conversion jours -> date (algorithme de Howard Hinnant).
     let z = days + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;
@@ -221,14 +401,20 @@ fn now_iso() -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", rem / 3600, rem / 60 % 60, rem % 60)
 }
 
-fn install_official(mc: &Path, progress: &Progress) -> Result<String> {
+/// Launcher officiel : NeoForge via l'installateur officiel + profil « Citizen » avec dossier de jeu séparé.
+pub fn install_official(mc: &Path, progress: &Progress) -> Result<Done> {
     let java = java::ensure_java(progress, false)?;
     minecraft::run_neoforge_installer(mc, &java, progress)?;
+    let missing = minecraft::check_neoforge(mc)?;
+    if !missing.is_empty() {
+        bail!("installation NeoForge incomplète ({} fichiers manquants)", missing.len());
+    }
     let game = config::root_dir().join("officiel");
     updater::install_updater(&game.join("mods"), progress)?;
     servers::add_citizen(&game)?;
 
     progress.step("Ajout du profil Citizen…");
+    let mut written = false;
     for file in ["launcher_profiles.json", "launcher_profiles_microsoft_store.json"] {
         let p = mc.join(file);
         if !p.is_file() {
@@ -250,14 +436,24 @@ fn install_official(mc: &Path, progress: &Progress) -> Result<String> {
             "lastUsed": now,
         });
         std::fs::write(&p, serde_json::to_string_pretty(&v)?)?;
+        written = true;
     }
-    Ok("Citizen est installé. Ouvre le launcher officiel, choisis le profil « Citizen » puis Jouer : le serveur est déjà dans ta liste multijoueur.".into())
+    if !written {
+        bail!("fichier de profils du launcher officiel introuvable : ouvre le launcher officiel une fois, puis recommence");
+    }
+    Ok(Done {
+        message: "Profil « Citizen » ajouté. Dans le launcher officiel, choisis-le à gauche du bouton Jouer : le serveur est déjà dans ta liste multijoueur.".into(),
+        file: None,
+    })
 }
 
-fn install_prism(instances: &Path, progress: &Progress) -> Result<String> {
+/// Prism / PolyMC / PollyMC / MultiMC / UltimMC : instance « Citizen ».
+pub fn install_mmc(instances: &Path, label: &str, progress: &Progress) -> Result<Done> {
     progress.step("Création de l'instance Citizen…");
     let inst = instances.join("Citizen");
-    let game = inst.join("minecraft");
+    let game = inst.join(".minecraft");
+    let old_game = inst.join("minecraft");
+    let game = if old_game.is_dir() { old_game } else { game };
     std::fs::create_dir_all(&game)?;
     std::fs::write(
         inst.join("instance.cfg"),
@@ -281,10 +477,13 @@ fn install_prism(instances: &Path, progress: &Progress) -> Result<String> {
     )?;
     updater::install_updater(&game.join("mods"), progress)?;
     servers::add_citizen(&game)?;
-    Ok("L'instance « Citizen » est créée. Redémarre ton launcher, puis lance Citizen : il rejoint directement le serveur.".into())
+    Ok(Done {
+        message: format!("Instance « Citizen » créée dans {label}. Lance-la : NeoForge se télécharge au premier démarrage, puis tu arrives sur le serveur."),
+        file: None,
+    })
 }
 
-fn desktop() -> PathBuf {
+pub fn desktop() -> PathBuf {
     dirs::desktop_dir().unwrap_or_else(home)
 }
 
@@ -299,6 +498,7 @@ fn updater_bytes(progress: &Progress) -> Result<(String, Vec<u8>)> {
 fn write_pack(dest: &Path, index_name: &str, index: &Value, progress: &Progress) -> Result<PathBuf> {
     let (jar_name, jar) = updater_bytes(progress)?;
     progress.step("Création du fichier modpack…");
+    std::fs::create_dir_all(dest.parent().unwrap_or(Path::new(".")))?;
     let f = std::fs::File::create(dest).with_context(|| format!("création de {}", dest.display()))?;
     let mut z = zip::ZipWriter::new(f);
     let opt = zip::write::SimpleFileOptions::default();
@@ -307,20 +507,18 @@ fn write_pack(dest: &Path, index_name: &str, index: &Value, progress: &Progress)
     z.start_file(format!("overrides/mods/{jar_name}"), opt)?;
     z.write_all(&jar)?;
     z.start_file("overrides/servers.dat", opt)?;
-    z.write_all(&servers::encode(&[servers::Entry {
-        name: config::SERVER_NAME.into(),
-        ip: config::SERVER_ADDRESS.into(),
-    }]))?;
+    z.write_all(&servers::encode(&[servers::Entry { name: config::SERVER_NAME.into(), ip: config::SERVER_ADDRESS.into() }]))?;
     z.finish()?;
     Ok(dest.to_path_buf())
 }
 
 /// Modpack au format CurseForge (aussi accepté par GDLauncher, ATLauncher, Prism…).
-pub fn build_curseforge_zip(progress: &Progress) -> Result<PathBuf> {
+pub fn build_curseforge_zip(dir: &Path, progress: &Progress) -> Result<PathBuf> {
     let manifest = json!({
         "minecraft": {
             "version": config::MC_VERSION,
-            "modLoaders": [{ "id": config::NEOFORGE_VERSION_ID, "primary": true }]
+            "modLoaders": [{ "id": config::NEOFORGE_VERSION_ID, "primary": true }],
+            "recommendedRam": config::RAM_DEFAULT_MB
         },
         "manifestType": "minecraftModpack",
         "manifestVersion": 1,
@@ -330,11 +528,11 @@ pub fn build_curseforge_zip(progress: &Progress) -> Result<PathBuf> {
         "files": [],
         "overrides": "overrides"
     });
-    write_pack(&desktop().join("Citizen.zip"), "manifest.json", &manifest, progress)
+    write_pack(&dir.join("Citizen.zip"), "manifest.json", &manifest, progress)
 }
 
 /// Modpack au format Modrinth (.mrpack).
-pub fn build_mrpack(progress: &Progress) -> Result<PathBuf> {
+pub fn build_mrpack(dir: &Path, progress: &Progress) -> Result<PathBuf> {
     let index = json!({
         "formatVersion": 1,
         "game": "minecraft",
@@ -344,70 +542,24 @@ pub fn build_mrpack(progress: &Progress) -> Result<PathBuf> {
         "files": [],
         "dependencies": { "minecraft": config::MC_VERSION, "neoforge": config::NEOFORGE_VERSION }
     });
-    write_pack(&desktop().join("Citizen.mrpack"), "modrinth.index.json", &index, progress)
-}
-
-fn install_citizen_launcher(target: &Target, progress: &Progress) -> Result<String> {
-    progress.step("Téléchargement du Launcher Citizen…");
-    let dir = &target.path;
-    std::fs::create_dir_all(dir)?;
-    let exe = dir.join(if cfg!(windows) { "CitizenLauncher.exe" } else { "CitizenLauncher" });
-    // Si le launcher est à côté de l'installateur (même archive), on le copie ; sinon GitHub.
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(exe.file_name().unwrap())))
-        .filter(|p| p.is_file());
-    match beside {
-        Some(src) => {
-            std::fs::copy(src, &exe)?;
-        }
-        None => {
-            let suffix = if cfg!(windows) { "launcher.exe" } else { "launcher" };
-            let a = updater::latest_asset(config::LAUNCHER_REPO, suffix)?;
-            let tmp = exe.with_extension("new");
-            net::download(&net::client(), &a.url, &tmp, None)?;
-            let _ = std::fs::remove_file(&exe);
-            std::fs::rename(&tmp, &exe)?;
-        }
-    }
-    shortcut(&exe)?;
-    let _ = std::process::Command::new(&exe).spawn();
-    Ok("Le Launcher Citizen est installé (raccourci sur le Bureau) et va s'ouvrir.".into())
-}
-
-#[cfg(windows)]
-fn shortcut(exe: &Path) -> Result<()> {
-    let ps = |lnk: PathBuf| {
-        format!(
-            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.WorkingDirectory='{}';$s.Save()",
-            lnk.display().to_string().replace('\'', "''"),
-            exe.display().to_string().replace('\'', "''"),
-            exe.parent().unwrap().display().to_string().replace('\'', "''")
-        )
-    };
-    let mut links = vec![desktop().join("Citizen.lnk")];
-    if let Some(start) = dirs::data_dir() {
-        links.push(start.join("Microsoft\\Windows\\Start Menu\\Programs\\Citizen.lnk"));
-    }
-    for l in links {
-        let mut c = std::process::Command::new("powershell");
-        c.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps(l)]);
-        minecraft::hide_window(&mut c);
-        let _ = c.status();
-    }
-    Ok(())
-}
-#[cfg(not(windows))]
-fn shortcut(_exe: &Path) -> Result<()> {
-    Ok(())
+    write_pack(&dir.join("Citizen.mrpack"), "modrinth.index.json", &index, progress)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[test]
     fn iso() {
-        let s = super::now_iso();
+        let s = now_iso();
         assert_eq!(s.len(), 24);
-        assert!(s.starts_with("20"));
+    }
+    #[test]
+    fn mmc_cfg() {
+        let d = std::env::temp_dir().join("citizen-test-mmc");
+        let _ = std::fs::create_dir_all(&d);
+        std::fs::write(d.join("prismlauncher.cfg"), "InstanceDir=ailleurs\n").unwrap();
+        assert_eq!(mmc_instances(&d, "prismlauncher.cfg"), d.join("ailleurs"));
+        std::fs::write(d.join("prismlauncher.cfg"), "Autre=1\n").unwrap();
+        assert_eq!(mmc_instances(&d, "prismlauncher.cfg"), d.join("instances"));
     }
 }

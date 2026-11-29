@@ -19,12 +19,12 @@ impl eframe::App for App {
             }
             theme::gradient(&painter, full, Color32::from_black_alpha(120), Color32::from_black_alpha(200));
             theme::shadow_text(&painter, Pos2::new(full.center().x, full.top() + 26.0), Align2::CENTER_TOP, "CITIZEN", theme::title_font(52.0), theme::GOLD);
-            theme::shadow_text(&painter, Pos2::new(full.center().x, full.top() + 90.0), Align2::CENTER_TOP, "Installation du royaume", theme::bold_font(20.0), theme::PARCHMENT);
+            theme::shadow_text(&painter, Pos2::new(full.center().x, full.top() + 90.0), Align2::CENTER_TOP, "Installateur du royaume", theme::bold_font(20.0), theme::PARCHMENT);
             let area = Rect::from_min_max(Pos2::new(full.left() + 36.0, full.top() + 132.0), full.max - Vec2::new(36.0, 20.0));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-            let list_h = (area.height() - 250.0).max(160.0);
+            let list_h = (area.height() - 270.0).max(160.0);
             theme::card(&mut child, |ui| {
-                theme::section(ui, "Où installer Citizen ?");
+                theme::section(ui, "Sur quel launcher installer Citizen ?");
                 self.chooser.ui(ui, ctx, list_h);
             });
         });
@@ -44,7 +44,7 @@ fn main() -> eframe::Result<()> {
         eframe::NativeOptions { viewport: vp, ..Default::default() },
         Box::new(|cc| {
             theme::apply(&cc.egui_ctx);
-            Ok(Box::new(App { chooser: install_ui::Chooser::new(true), fond: theme::background(&cc.egui_ctx) }))
+            Ok(Box::new(App { chooser: install_ui::Chooser::new(), fond: theme::background(&cc.egui_ctx) }))
         }),
     )
 }

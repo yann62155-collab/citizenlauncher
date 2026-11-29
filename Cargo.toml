@@ -1,16 +1,12 @@
 [package]
 name = "citizen"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
-description = "Launcher et installateur du serveur Minecraft RP Citizen"
+description = "Installateur du serveur Minecraft RP Citizen"
 
 [lib]
 name = "citizen"
 path = "src/lib.rs"
-
-[[bin]]
-name = "CitizenLauncher"
-path = "src/bin/launcher.rs"
 
 [[bin]]
 name = "CitizenInstaller"
@@ -27,7 +23,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 dirs = "5"
 open = "5"
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11"] }
-uuid = { version = "1", features = ["v4"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.build-dependencies]

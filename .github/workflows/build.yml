@@ -12,30 +12,23 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
       - name: Tests rapides
         run: cargo test --release
 
-      - name: Test complet (Java + Minecraft 1.21.1 + NeoForge 21.1.215 + Citizen Updater)
+      - name: Test complet (officiel + NeoForge 21.1.215, Prism, CurseForge, Modrinth, Citizen Updater)
         run: cargo test --release -- --ignored --nocapture
 
       - name: Compilation
         run: cargo build --release
 
-      - name: Archive du site (register + API)
-        shell: pwsh
-        run: Compress-Archive -Path site/* -DestinationPath citizen-site.zip
-
       - name: Publication de la Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Citizen v1.0.${{ github.run_number }}
+          tag_name: v2.0.${{ github.run_number }}
+          name: Installateur Citizen v2.0.${{ github.run_number }}
           make_latest: true
-          files: |
-            target/release/CitizenLauncher.exe
-            target/release/CitizenInstaller.exe
-            citizen-site.zip
+          files: target/release/CitizenInstaller.exe
