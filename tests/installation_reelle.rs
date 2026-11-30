@@ -18,9 +18,9 @@ fn installe_sur_tous_les_types_de_launchers() {
     let prof = std::fs::read_to_string(mc.join("launcher_profiles.json")).unwrap();
     assert!(prof.contains("\"citizen\"") && prof.contains("\"vieux\""), "profils mal écrits : {prof}");
     assert!(prof.contains(config::NEOFORGE_VERSION_ID));
-    let mods = config::root_dir().join("officiel").join("mods");
+    let mods = mc.join("mods");
     assert!(std::fs::read_dir(&mods).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".jar")));
-    assert!(config::root_dir().join("officiel").join("servers.dat").is_file());
+    assert!(mc.join("servers.dat").is_file());
 
     // 2. Famille Prism / MultiMC
     let inst = base.join("instances");

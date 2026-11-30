@@ -120,7 +120,7 @@ pub fn detect() -> Vec<Target> {
             path: mc,
             exe,
             support: Support::Auto,
-            note: "Installe NeoForge et ajoute un profil « Citizen » qui a son propre dossier de mods.".into(),
+            note: "Installe NeoForge, Citizen Updater dans .minecraft\\mods et un profil « Citizen ».".into(),
             installed,
         });
     }
@@ -404,7 +404,7 @@ pub fn now_iso() -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", rem / 3600, rem / 60 % 60, rem % 60)
 }
 
-/// Launcher officiel : NeoForge via l'installateur officiel + profil « Citizen » avec dossier de jeu séparé.
+/// Launcher officiel : NeoForge, Citizen Updater et serveur dans le .minecraft du launcher + profil « Citizen ».
 pub fn install_official(mc: &Path, progress: &Progress) -> Result<Done> {
     let java = java::ensure_java(progress, false)?;
     minecraft::run_neoforge_installer(mc, &java, progress)?;
@@ -412,7 +412,8 @@ pub fn install_official(mc: &Path, progress: &Progress) -> Result<Done> {
     if !missing.is_empty() {
         bail!("installation NeoForge incomplète ({} fichiers manquants)", missing.len());
     }
-    let game = config::root_dir().join("officiel");
+    // Tout va dans le .minecraft du launcher (mods, liste des serveurs).
+    let game = mc.to_path_buf();
     let mods = game.join("mods");
     updater::install_updater(&mods, progress)?;
     servers::add_citizen(&game)?;
@@ -434,7 +435,6 @@ pub fn install_official(mc: &Path, progress: &Progress) -> Result<Done> {
             "type": "custom",
             "icon": "Crafting_Table",
             "lastVersionId": config::NEOFORGE_VERSION_ID,
-            "gameDir": game.to_string_lossy(),
             "javaArgs": format!("-Xmx{}M -Xms2048M -XX:+UseG1GC", config::RAM_DEFAULT_MB),
             "created": now,
             "lastUsed": now,
@@ -446,7 +446,7 @@ pub fn install_official(mc: &Path, progress: &Progress) -> Result<Done> {
         bail!("fichier de profils du launcher officiel introuvable : ouvre le launcher officiel une fois, puis recommence");
     }
     Ok(Done {
-        message: "Profil « Citizen » ajouté. Dans le launcher officiel, choisis-le à gauche du bouton Jouer : le serveur est déjà dans ta liste multijoueur. Ce profil a son propre dossier de mods (pas celui de .minecraft).".into(),
+        message: "Profil « Citizen » ajouté. Dans le launcher officiel, choisis-le à gauche du bouton Jouer : le serveur est déjà dans ta liste multijoueur.".into(),
         file: None,
         mods_dir: Some(mods),
     })

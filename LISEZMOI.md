@@ -9,7 +9,7 @@ Aucun compte à créer : l'installateur cherche tous les launchers Minecraft du 
 
 | Launcher | Installation |
 |---|---|
-| Launcher officiel (classique ou application Xbox) | Automatique : NeoForge + profil « Citizen » avec son propre dossier de mods (`%APPDATA%\.citizen\officiel`). Le launcher doit être fermé. |
+| Launcher officiel (classique ou application Xbox) | Automatique : NeoForge, Citizen Updater dans `.minecraft\mods`, serveur dans la liste et profil « Citizen ». Le launcher doit être fermé. |
 | Prism Launcher, PolyMC, PollyMC | Automatique : instance « Citizen » qui rejoint le serveur au lancement. Bouton « Jouer à Citizen » à la fin. |
 | MultiMC, UltimMC, Prism portable | Automatique (cherchés sur le Bureau, Téléchargements, Documents, C:\, D:\…). |
 | CurseForge, GDLauncher, ATLauncher | `Citizen.zip` créé sur le Bureau, à importer en 1 clic. |

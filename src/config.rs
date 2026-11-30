@@ -19,7 +19,7 @@ pub const SITE_URL: &str = "https://citizenrp.fr";
 pub const RAM_DEFAULT_MB: u32 = 6144;
 pub const USER_AGENT: &str = concat!("CitizenInstaller/", env!("CARGO_PKG_VERSION"));
 
-/// Dossier de travail : %APPDATA%\.citizen (Java, cache, dossier de jeu du profil officiel).
+/// Dossier de travail : %APPDATA%\.citizen (Java, cache).
 pub fn root_dir() -> PathBuf {
     appdata().join(".citizen")
 }
