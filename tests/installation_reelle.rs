@@ -48,3 +48,18 @@ fn installe_sur_tous_les_types_de_launchers() {
         println!("{l}");
     }
 }
+
+/// Citizen Updater doit toujours finir dans le dossier mods (GitHub, sinon copie intégrée).
+#[test]
+fn updater_toujours_installe() {
+    let d = std::env::temp_dir().join("citizen-test-updater").join("mods");
+    let _ = std::fs::remove_dir_all(&d);
+    // une ancienne copie abîmée doit être remplacée
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("citizenupdater-1.0.0.jar"), b"abime").unwrap();
+    let jar = citizen::updater::install_updater(&d, &citizen::Progress::new()).expect("updater");
+    assert!(jar.is_file());
+    let n = std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("citizenupdater")).count();
+    assert_eq!(n, 1, "une seule copie attendue");
+    assert!(zip::ZipArchive::new(std::fs::File::open(&jar).unwrap()).is_ok());
+}

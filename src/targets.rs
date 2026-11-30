@@ -336,6 +336,8 @@ pub struct Done {
     pub message: String,
     /// Fichier créé (modpack) à ouvrir ou montrer.
     pub file: Option<PathBuf>,
+    /// Dossier des mods où Citizen Updater a été mis.
+    pub mods_dir: Option<PathBuf>,
 }
 
 /// Installe Citizen pour la cible choisie.
@@ -348,7 +350,7 @@ pub fn install(target: &Target, progress: &Progress) -> Result<Done> {
             if let Some(exe) = &target.exe {
                 let _ = std::process::Command::new(exe).spawn();
             }
-            Ok(Done { message: format!("Citizen.zip est prêt sur ton Bureau. {}", target.note), file: Some(p) })
+            Ok(Done { message: format!("Citizen.zip est prêt sur ton Bureau. {}", target.note), file: Some(p), mods_dir: None })
         }
         Kind::Modrinth => {
             let p = build_mrpack(&desktop(), progress)?;
@@ -356,6 +358,7 @@ pub fn install(target: &Target, progress: &Progress) -> Result<Done> {
             Ok(Done {
                 message: "Citizen.mrpack est prêt et s'ouvre dans Modrinth App : clique sur « Installer ».".into(),
                 file: Some(p),
+                mods_dir: None,
             })
         }
         Kind::Incompatible => bail!("{}", target.note),
@@ -410,7 +413,8 @@ pub fn install_official(mc: &Path, progress: &Progress) -> Result<Done> {
         bail!("installation NeoForge incomplète ({} fichiers manquants)", missing.len());
     }
     let game = config::root_dir().join("officiel");
-    updater::install_updater(&game.join("mods"), progress)?;
+    let mods = game.join("mods");
+    updater::install_updater(&mods, progress)?;
     servers::add_citizen(&game)?;
 
     progress.step("Ajout du profil Citizen…");
@@ -442,8 +446,9 @@ pub fn install_official(mc: &Path, progress: &Progress) -> Result<Done> {
         bail!("fichier de profils du launcher officiel introuvable : ouvre le launcher officiel une fois, puis recommence");
     }
     Ok(Done {
-        message: "Profil « Citizen » ajouté. Dans le launcher officiel, choisis-le à gauche du bouton Jouer : le serveur est déjà dans ta liste multijoueur.".into(),
+        message: "Profil « Citizen » ajouté. Dans le launcher officiel, choisis-le à gauche du bouton Jouer : le serveur est déjà dans ta liste multijoueur. Ce profil a son propre dossier de mods (pas celui de .minecraft).".into(),
         file: None,
+        mods_dir: Some(mods),
     })
 }
 
@@ -475,9 +480,11 @@ pub fn install_mmc(instances: &Path, label: &str, progress: &Progress) -> Result
             "formatVersion": 1
         }))?,
     )?;
-    updater::install_updater(&game.join("mods"), progress)?;
+    let mods = game.join("mods");
+    updater::install_updater(&mods, progress)?;
     servers::add_citizen(&game)?;
     Ok(Done {
+        mods_dir: Some(mods),
         message: format!("Instance « Citizen » créée dans {label}. Lance-la : NeoForge se télécharge au premier démarrage, puis tu arrives sur le serveur."),
         file: None,
     })

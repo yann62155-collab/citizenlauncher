@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 enum State {
     Choose,
     Working,
-    Done { message: String, file: Option<PathBuf> },
+    Done { message: String, file: Option<PathBuf>, mods: Option<PathBuf> },
     Failed(String),
 }
 
@@ -56,7 +56,7 @@ impl Chooser {
         std::thread::spawn(move || {
             let r = targets::install(&t, &p);
             *st.lock().unwrap() = match r {
-                Ok(d) => State::Done { message: d.message, file: d.file },
+                Ok(d) => State::Done { message: d.message, file: d.file, mods: d.mods_dir },
                 Err(e) => State::Failed(format!("{e:#}")),
             };
             c.request_repaint();
@@ -71,10 +71,10 @@ impl Chooser {
 
         // Écran de fin
         let done = match &*self.state.lock().unwrap() {
-            State::Done { message, file } => Some((message.clone(), file.clone())),
+            State::Done { message, file, mods } => Some((message.clone(), file.clone(), mods.clone())),
             _ => None,
         };
-        if let Some((message, file)) = done {
+        if let Some((message, file, mods)) = done {
             let t = self.targets[self.selected].clone();
             ui.vertical_centered(|ui| {
                 ui.add_space(6.0);
@@ -83,6 +83,19 @@ impl Chooser {
                 theme::ornament(ui, 220.0);
             });
             ui.label(RichText::new(&message).size(17.0));
+            if let Some(m) = &mods {
+                ui.add_space(2.0);
+                let jar = std::fs::read_dir(m)
+                    .ok()
+                    .and_then(|d| d.flatten().map(|e| e.file_name().to_string_lossy().to_string()).find(|n| n.to_lowercase().starts_with("citizenupdater")));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("✔ {} installé dans :", jar.unwrap_or_else(|| "Citizen Updater".into()))).size(14.0).color(theme::OK));
+                    ui.label(RichText::new(m.display().to_string()).size(14.0).monospace());
+                });
+                if theme::small_button(ui, "🗁 Ouvrir le dossier des mods").clicked() {
+                    let _ = open::that(m);
+                }
+            }
             ui.add_space(4.0);
             ui.label(
                 RichText::new("Au premier lancement, Citizen Updater télécharge tous les mods du serveur : c'est normal que ça prenne un moment.")

@@ -16,6 +16,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      - name: Intégrer la dernière version de Citizen Updater dans l'exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force assets/updater | Out-Null
+          gh release download -R yann62155-collab/citizenupdater --pattern "*.jar" -D assets/updater --clobber
+          Get-ChildItem assets/updater -Filter "*sources*" | Remove-Item
+          Get-ChildItem assets/updater
+          if (-not (Get-ChildItem assets/updater -Filter "*.jar")) { throw "Citizen Updater introuvable" }
+
       - name: Tests rapides
         run: cargo test --release
 

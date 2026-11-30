@@ -29,7 +29,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 winresource = "0.1"
 
 [profile.release]
-opt-level = "z"
+opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true

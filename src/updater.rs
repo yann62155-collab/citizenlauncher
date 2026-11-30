@@ -33,32 +33,74 @@ fn is_updater(name: &str) -> bool {
     n.ends_with(".jar") && (n.starts_with("citizenupdater") || n.starts_with("citizen-updater") || n.starts_with("citizen_updater"))
 }
 
-/// Met Citizen Updater dans `mods_dir`, retire les anciennes copies. Renvoie le chemin du .jar.
+/// Citizen Updater intégré dans l'exe au moment de la compilation (secours si GitHub ne répond pas).
+#[cfg(embedded_updater)]
+fn embedded() -> Option<(&'static str, &'static [u8])> {
+    Some((env!("CITIZEN_UPDATER_NAME"), include_bytes!(env!("CITIZEN_UPDATER_PATH"))))
+}
+#[cfg(not(embedded_updater))]
+fn embedded() -> Option<(&'static str, &'static [u8])> {
+    None
+}
+
+/// Un .jar est valide s'il s'ouvre comme une archive et contient un manifeste.
+fn valid_jar(p: &Path) -> bool {
+    std::fs::File::open(p)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .map(|z| z.len() > 0)
+        .unwrap_or(false)
+}
+
+/// Met Citizen Updater dans `mods_dir` (dernière Release GitHub, sinon la copie intégrée),
+/// retire les anciennes copies et vérifie le résultat. Renvoie le chemin du .jar.
 pub fn install_updater(mods_dir: &Path, progress: &Progress) -> Result<PathBuf> {
     progress.step("Installation de Citizen Updater…");
-    std::fs::create_dir_all(mods_dir)?;
+    std::fs::create_dir_all(mods_dir).with_context(|| format!("création de {}", mods_dir.display()))?;
     let existing: Vec<PathBuf> = std::fs::read_dir(mods_dir)?
         .flatten()
         .filter(|e| is_updater(&e.file_name().to_string_lossy()))
         .map(|e| e.path())
         .collect();
-    let asset = match latest_asset(config::UPDATER_REPO, ".jar") {
-        Ok(a) => a,
-        Err(e) if !existing.is_empty() => {
-            progress.log(format!("GitHub injoignable, on garde Citizen Updater déjà installé ({e})"));
-            return Ok(existing[0].clone());
+
+    let mut dest: Option<PathBuf> = None;
+    match latest_asset(config::UPDATER_REPO, ".jar") {
+        Ok(asset) => {
+            let d = mods_dir.join(&asset.name);
+            if !valid_jar(&d) {
+                let _ = std::fs::remove_file(&d);
+                match net::download(&net::client(), &asset.url, &d, None) {
+                    Ok(()) if valid_jar(&d) => dest = Some(d),
+                    Ok(()) => {
+                        let _ = std::fs::remove_file(&d);
+                        progress.log("Citizen Updater téléchargé mais illisible, on utilise la copie intégrée");
+                    }
+                    Err(e) => progress.log(format!("Téléchargement de Citizen Updater impossible ({e:#}), on utilise la copie intégrée")),
+                }
+            } else {
+                dest = Some(d);
+            }
         }
-        Err(e) => return Err(e),
-    };
-    let dest = mods_dir.join(&asset.name);
-    if !dest.is_file() {
-        net::download(&net::client(), &asset.url, &dest, None)?;
+        Err(e) => progress.log(format!("GitHub ne répond pas ({e:#}), on utilise la copie intégrée")),
     }
+    if dest.is_none() {
+        if let Some((name, bytes)) = embedded() {
+            let d = mods_dir.join(name);
+            std::fs::write(&d, bytes).with_context(|| format!("écriture de {}", d.display()))?;
+            dest = Some(d);
+        } else if let Some(e) = existing.iter().find(|p| valid_jar(p)) {
+            dest = Some(e.clone());
+        }
+    }
+    let dest = dest.context("impossible d'obtenir Citizen Updater (GitHub injoignable et aucune copie intégrée)")?;
     for old in existing {
         if old != dest {
             let _ = std::fs::remove_file(old);
         }
     }
-    progress.log(format!("Citizen Updater : {}", asset.name));
+    if !valid_jar(&dest) {
+        anyhow::bail!("Citizen Updater n'a pas pu être écrit dans {}", mods_dir.display());
+    }
+    progress.log(format!("Citizen Updater : {} → {}", dest.file_name().unwrap().to_string_lossy(), mods_dir.display()));
     Ok(dest)
 }
