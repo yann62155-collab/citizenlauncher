@@ -1,3 +1,5 @@
 /target
 *.part
 assets/updater/
+panneau-mods/build/
+panneau-mods/.gradle/

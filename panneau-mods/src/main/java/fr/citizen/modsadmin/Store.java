@@ -1,0 +1,220 @@
+package fr.citizen.modsadmin;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.*;
+import java.util.stream.Stream;
+
+/**
+ * Fichiers publiés pour chaque serveur, dans citizen-launcher/<id>/<dossier>/.
+ * Chaque serveur a son propre dossier : rien n'est jamais mélangé.
+ */
+public final class Store {
+    /** Dossiers que l'admin peut remplir. */
+    public static final List<String> DIRS = List.of("mods", "resourcepacks", "shaderpacks", "config");
+    /** Dossiers « gérés » côté joueur : ce qui y est retiré ici est retiré chez les joueurs. */
+    private static final List<String> MANAGED = List.of("mods", "resourcepacks", "shaderpacks");
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+    private final Path root;
+    private final Settings settings;
+    private final Map<String, String[]> hashCache = new HashMap<>(); // chemin -> {taille|date, sha}
+
+    public Store(Path root, Settings settings) throws IOException {
+        this.root = root;
+        this.settings = settings;
+        for (String id : settings.servers.keySet()) {
+            for (String d : DIRS) Files.createDirectories(root.resolve(id).resolve(d));
+        }
+    }
+
+    public boolean hasServer(String id) {
+        return settings.servers.containsKey(id);
+    }
+
+    /** Chemin relatif sûr : dossier autorisé + nom sans « .. » ni chemin absolu. */
+    public Path resolve(String id, String dir, String name) {
+        if (!hasServer(id) || !DIRS.contains(dir) || name == null || name.isBlank()) return null;
+        String n = name.replace('\\', '/');
+        if (n.startsWith("/") || n.contains("..") || n.contains(":") || n.length() > 200) return null;
+        if (!dir.equals("config") && n.contains("/")) return null; // sous-dossiers seulement pour config
+        if (!n.matches("[A-Za-z0-9 _.+()\\[\\]'&,!@#%=~-]+(/[A-Za-z0-9 _.+()\\[\\]'&,!@#%=~-]+)*")) return null;
+        Path base = root.resolve(id).resolve(dir).normalize();
+        Path p = base.resolve(n).normalize();
+        return p.startsWith(base) ? p : null;
+    }
+
+    // ---------- Métadonnées (versions) ----------
+
+    private Path metaFile(String id) {
+        return root.resolve(id).resolve("meta.json");
+    }
+
+    public synchronized JsonObject meta(String id) {
+        try {
+            if (Files.exists(metaFile(id))) {
+                return GSON.fromJson(Files.readString(metaFile(id)), JsonObject.class);
+            }
+        } catch (Exception ignored) { }
+        JsonObject m = new JsonObject();
+        m.addProperty("revision", 0);
+        m.addProperty("minecraft", "1.21.1");
+        m.addProperty("neoforge", "21.1.215");
+        m.addProperty("force", false);
+        m.addProperty("updated", Instant.now().toString());
+        return m;
+    }
+
+    private void saveMeta(String id, JsonObject m) throws IOException {
+        m.addProperty("updated", Instant.now().toString());
+        Files.writeString(metaFile(id), GSON.toJson(m));
+    }
+
+    /** Chaque changement crée une nouvelle version : les launchers se mettent à jour. */
+    public synchronized void bump(String id, String what) throws IOException {
+        JsonObject m = meta(id);
+        m.addProperty("revision", m.get("revision").getAsInt() + 1);
+        saveMeta(id, m);
+        log(id, what);
+    }
+
+    public synchronized void setVersions(String id, String minecraft, String neoforge, boolean force) throws IOException {
+        JsonObject m = meta(id);
+        m.addProperty("minecraft", minecraft);
+        m.addProperty("neoforge", neoforge);
+        m.addProperty("force", force);
+        m.addProperty("revision", m.get("revision").getAsInt() + 1);
+        saveMeta(id, m);
+        log(id, "versions : Minecraft " + minecraft + ", NeoForge " + neoforge + (force ? " (mise à jour forcée)" : ""));
+    }
+
+    // ---------- Fichiers ----------
+
+    public synchronized void save(String id, String dir, String name, InputStream body, long length) throws IOException {
+        Path dest = resolve(id, dir, name);
+        if (dest == null) throw new IOException("nom ou dossier refusé");
+        Files.createDirectories(dest.getParent());
+        Path tmp = dest.resolveSibling(dest.getFileName() + ".envoi");
+        try (var out = Files.newOutputStream(tmp)) {
+            byte[] buf = new byte[65536];
+            long left = length;
+            while (left > 0) {
+                int n = body.read(buf, 0, (int) Math.min(buf.length, left));
+                if (n < 0) throw new IOException("envoi interrompu");
+                out.write(buf, 0, n);
+                left -= n;
+            }
+        }
+        Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        bump(id, "ajouté : " + dir + "/" + name + " (" + length + " octets)");
+    }
+
+    /** Retire un fichier (déplacé dans la corbeille du serveur, jamais effacé directement). */
+    public synchronized void remove(String id, String dir, String name) throws IOException {
+        Path p = resolve(id, dir, name);
+        if (p == null || !Files.isRegularFile(p)) throw new IOException("fichier introuvable");
+        Path trash = root.resolve(id).resolve(".corbeille").resolve(Instant.now().toString().replace(':', '-')).resolve(dir).resolve(name);
+        Files.createDirectories(trash.getParent());
+        Files.move(p, trash, StandardCopyOption.REPLACE_EXISTING);
+        bump(id, "retiré : " + dir + "/" + name);
+    }
+
+    public record Entry(String dir, String name, long size, String sha256, long modified) {}
+
+    public synchronized List<Entry> list(String id) throws IOException {
+        List<Entry> out = new ArrayList<>();
+        for (String d : DIRS) {
+            Path base = root.resolve(id).resolve(d);
+            if (!Files.isDirectory(base)) continue;
+            try (Stream<Path> s = Files.walk(base)) {
+                for (Path p : (Iterable<Path>) s.sorted()::iterator) {
+                    if (!Files.isRegularFile(p) || p.getFileName().toString().endsWith(".envoi")) continue;
+                    String rel = base.relativize(p).toString().replace('\\', '/');
+                    long size = Files.size(p);
+                    long mod = Files.getLastModifiedTime(p).toMillis();
+                    out.add(new Entry(d, rel, size, sha256(p, size, mod), mod));
+                }
+            }
+        }
+        return out;
+    }
+
+    private String sha256(Path p, long size, long mod) throws IOException {
+        String key = size + "|" + mod;
+        String[] c = hashCache.get(p.toString());
+        if (c != null && c[0].equals(key)) return c[1];
+        try (InputStream in = Files.newInputStream(p)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            String sha = HexFormat.of().formatHex(md.digest());
+            hashCache.put(p.toString(), new String[]{key, sha});
+            return sha;
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IOException(e);
+        }
+    }
+
+    /** Manifeste lu par le Citizen Launcher (même format que ceux du dépôt GitHub). */
+    public synchronized String manifest(String id) throws IOException {
+        JsonObject meta = meta(id);
+        JsonObject m = new JsonObject();
+        m.addProperty("id", id);
+        m.addProperty("version", "1." + meta.get("revision").getAsInt());
+        m.addProperty("minecraft", meta.get("minecraft").getAsString());
+        m.addProperty("neoforge", meta.get("neoforge").getAsString());
+        m.addProperty("force", meta.has("force") && meta.get("force").getAsBoolean());
+        JsonArray managed = new JsonArray();
+        MANAGED.forEach(managed::add);
+        m.add("managed_dirs", managed);
+        JsonArray files = new JsonArray();
+        for (Entry e : list(id)) {
+            JsonObject f = new JsonObject();
+            f.addProperty("path", e.dir() + "/" + e.name());
+            f.addProperty("url", settings.publicUrl + "/files/" + id + "/" + e.dir() + "/" + encodePath(e.name()));
+            f.addProperty("size", e.size());
+            f.addProperty("sha256", e.sha256());
+            f.addProperty("optional", false);
+            files.add(f);
+        }
+        m.add("files", files);
+        return GSON.toJson(m);
+    }
+
+    private static String encodePath(String rel) {
+        StringBuilder sb = new StringBuilder();
+        for (String part : rel.split("/")) {
+            if (sb.length() > 0) sb.append('/');
+            sb.append(URLEncoder.encode(part, StandardCharsets.UTF_8).replace("+", "%20"));
+        }
+        return sb.toString();
+    }
+
+    // ---------- Journal ----------
+
+    private void log(String id, String line) throws IOException {
+        Path f = root.resolve(id).resolve("journal.log");
+        Files.writeString(f, "[" + Instant.now() + "] " + line + "\n", StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+    }
+
+    public synchronized String journal(String id) {
+        try {
+            List<String> lines = Files.readAllLines(root.resolve(id).resolve("journal.log"), StandardCharsets.UTF_8);
+            return String.join("\n", lines.subList(Math.max(0, lines.size() - 200), lines.size()));
+        } catch (IOException e) {
+            return "";
+        }
+    }
+}

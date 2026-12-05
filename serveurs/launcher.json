@@ -1,0 +1,71 @@
+{
+  "_aide": "Configuration distante du Citizen Launcher. Modifie ce fichier sur GitHub : les joueurs voient les changements au prochain démarrage. Les mods se publient sur le panneau http://mc312.boxtoplay.com:30110 (mod citizenmodsadmin).",
+  "launcher_version_min": "3.0.0",
+  "annonce": "",
+  "servers": [
+    {
+      "id": "citizen",
+      "instance": "Citizen",
+      "name": "CITIZEN",
+      "ribbon": "FANTASY RP",
+      "tagline": "Un royaume de dragons, de guildes et de magie.",
+      "theme": "fantasy",
+      "address": "mc312.boxtoplay.com:26861",
+      "features": [
+        "Univers fantasy",
+        "Guildes",
+        "Donjons",
+        "Magie",
+        "Dragons",
+        "Économie"
+      ],
+      "source": {
+        "type": "updater",
+        "host": "mc312.boxtoplay.com",
+        "port": 30022
+      },
+      "manifest": "http://mc312.boxtoplay.com:30110/manifest/citizen.json",
+      "force_update": false
+    },
+    {
+      "id": "thelastday",
+      "instance": "TheLastDay",
+      "name": "THE LAST DAY",
+      "ribbon": "APOCALYPSE RP",
+      "tagline": "Survivre. Reconstruire. Tenir la Safe Zone.",
+      "theme": "apocalypse",
+      "address": "",
+      "features": [
+        "Survie",
+        "Communautés",
+        "Entreprises",
+        "Safe Zone",
+        "Armée",
+        "Zombies"
+      ],
+      "source": null,
+      "manifest": "http://mc312.boxtoplay.com:30110/manifest/thelastday.json",
+      "force_update": false
+    }
+  ],
+  "news": [
+    {
+      "server": "citizen",
+      "title": "Nouveau launcher Citizen",
+      "text": "Deux univers, un seul launcher : choisis ton aventure.",
+      "date": "2026-12-05"
+    },
+    {
+      "server": "thelastday",
+      "title": "The Last Day arrive bientôt",
+      "text": "La Safe Zone se prépare. Restez à l'écoute.",
+      "date": "2026-12-05"
+    },
+    {
+      "server": "all",
+      "title": "Maintenance",
+      "text": "Aucune maintenance prévue pour le moment.",
+      "date": "2026-12-05"
+    }
+  ]
+}

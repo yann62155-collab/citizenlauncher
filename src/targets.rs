@@ -406,8 +406,12 @@ pub fn now_iso() -> String {
 
 /// Launcher officiel : NeoForge, Citizen Updater et serveur dans le .minecraft du launcher + profil « Citizen ».
 pub fn install_official(mc: &Path, progress: &Progress) -> Result<Done> {
-    let java = java::ensure_java(progress, false)?;
-    minecraft::run_neoforge_installer(mc, &java, progress)?;
+    // NeoForge : seulement s'il n'est pas déjà installé complètement.
+    let already = minecraft::check_neoforge(mc).map(|m| m.is_empty()).unwrap_or(false);
+    if !already {
+        let java = java::ensure_java(progress, false)?;
+        minecraft::run_neoforge_installer(mc, &java, progress)?;
+    }
     let missing = minecraft::check_neoforge(mc)?;
     if !missing.is_empty() {
         bail!("installation NeoForge incomplète ({} fichiers manquants)", missing.len());

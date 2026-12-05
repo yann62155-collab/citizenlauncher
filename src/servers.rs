@@ -116,15 +116,20 @@ pub fn decode(data: &[u8]) -> Option<Vec<Entry>> {
     Some(out)
 }
 
-/// Met Citizen en premier dans servers.dat du dossier de jeu (garde les autres serveurs).
-pub fn add_citizen(game_dir: &Path) -> Result<()> {
+/// Met un serveur en premier dans servers.dat du dossier de jeu (garde les autres serveurs).
+pub fn add_server(game_dir: &Path, name: &str, address: &str) -> Result<()> {
     std::fs::create_dir_all(game_dir)?;
     let p = game_dir.join("servers.dat");
     let mut list = std::fs::read(&p).ok().and_then(|d| decode(&d)).unwrap_or_default();
-    list.retain(|e| !e.ip.eq_ignore_ascii_case(config::SERVER_ADDRESS));
-    list.insert(0, Entry { name: config::SERVER_NAME.into(), ip: config::SERVER_ADDRESS.into() });
+    list.retain(|e| !e.ip.eq_ignore_ascii_case(address));
+    list.insert(0, Entry { name: name.into(), ip: address.into() });
     std::fs::write(&p, encode(&list))?;
     Ok(())
+}
+
+/// Met Citizen en premier dans servers.dat du dossier de jeu (garde les autres serveurs).
+pub fn add_citizen(game_dir: &Path) -> Result<()> {
+    add_server(game_dir, config::SERVER_NAME, config::SERVER_ADDRESS)
 }
 
 #[cfg(test)]

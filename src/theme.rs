@@ -23,6 +23,17 @@ pub fn title_font(size: f32) -> FontId {
 pub fn bold_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("gras".into()))
 }
+/// Police d'interface moderne (Inter).
+pub fn ui_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("ui".into()))
+}
+pub fn ui_bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("ui-gras".into()))
+}
+/// Police pochoir de THE LAST DAY (Black Ops One).
+pub fn stencil_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("pochoir".into()))
+}
 
 fn install_fonts(ctx: &egui::Context) {
     let mut f = FontDefinitions::default();
@@ -35,8 +46,16 @@ fn install_fonts(ctx: &egui::Context) {
     titre.extend(fallback.clone());
     f.families.insert(FontFamily::Name("titre".into()), titre);
     let mut gras = vec!["garamond-gras".to_string()];
-    gras.extend(fallback);
+    gras.extend(fallback.clone());
     f.families.insert(FontFamily::Name("gras".into()), gras);
+    f.font_data.insert("inter".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf"))));
+    f.font_data.insert("inter-gras".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/Inter-Bold.ttf"))));
+    f.font_data.insert("pochoir".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/BlackOpsOne-Regular.ttf"))));
+    for (fam, data) in [("ui", "inter"), ("ui-gras", "inter-gras"), ("pochoir", "pochoir")] {
+        let mut v = vec![data.to_string()];
+        v.extend(fallback.clone());
+        f.families.insert(FontFamily::Name(fam.into()), v);
+    }
     ctx.set_fonts(f);
 }
 
@@ -73,12 +92,26 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
-/// Charge l'illustration de fond (PNG intégré).
-pub fn background(ctx: &egui::Context) -> Option<TextureHandle> {
-    let img = image::load_from_memory(include_bytes!("../assets/fond.png")).ok()?.to_rgba8();
+/// Charge une image PNG/JPEG en texture.
+pub fn texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let size = [img.width() as usize, img.height() as usize];
     let ci = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-    Some(ctx.load_texture("fond", ci, egui::TextureOptions::LINEAR))
+    Some(ctx.load_texture(name, ci, egui::TextureOptions::LINEAR))
+}
+
+/// Charge l'illustration de fond (PNG intégré).
+pub fn background(ctx: &egui::Context) -> Option<TextureHandle> {
+    texture(ctx, "fond", include_bytes!("../assets/fond.png"))
+}
+
+/// Peint l'image en mode « couvrir » sur `rect`, avec une teinte.
+pub fn paint_cover_tint(painter: &egui::Painter, tex: &TextureHandle, rect: Rect, tint: Color32) {
+    let ts = tex.size_vec2();
+    let scale = (rect.width() / ts.x).max(rect.height() / ts.y);
+    let shown = egui::vec2(rect.width() / (ts.x * scale), rect.height() / (ts.y * scale));
+    let uv = Rect::from_center_size(Pos2::new(0.5, 0.5), shown);
+    painter.image(tex.id(), rect, uv, tint);
 }
 
 /// Peint l'image en mode « couvrir » sur `rect`.

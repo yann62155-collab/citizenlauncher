@@ -1,0 +1,17 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="Tous droits réservés"
+
+[[mods]]
+modId="citizenmodsadmin"
+version="1.0.0"
+displayName="Citizen Mods Admin"
+description='''Panneau web (port 30110) pour publier les mods, resource packs et configs du Citizen Launcher, séparément pour CITIZEN et THE LAST DAY.'''
+displayTest="IGNORE_SERVER_VERSION"
+
+[[dependencies.citizenmodsadmin]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.215,)"
+ordering="NONE"
+side="SERVER"

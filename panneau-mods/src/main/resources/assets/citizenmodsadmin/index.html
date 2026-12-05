@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panneau des mods — Citizen Launcher</title>
+<style>
+  :root { --bg:#0d0f14; --side:#11131a; --card:#161921; --line:#2c303c; --text:#e8eaf0; --dim:#969caa; --green:#4cbe6e; --red:#e5574a;
+          --citizen:#5842d6; --citizen2:#705af0; --tld:#b2241e; --tld2:#d63428; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 "Segoe UI", Inter, system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:18px 28px; border-bottom:1px solid var(--line); background:var(--side); }
+  header h1 { font-size:20px; margin:0; letter-spacing:.5px; }
+  header .sub { color:var(--dim); font-size:13px; }
+  header .spacer { flex:1; }
+  button, .btn { border:1px solid var(--line); background:#20242f; color:var(--text); padding:9px 14px; border-radius:7px; cursor:pointer; font:inherit; }
+  button:hover { background:#2a2f3c; }
+  button.primary { background:var(--accent); border-color:transparent; font-weight:600; }
+  button.primary:hover { background:var(--accent2); }
+  button.danger { color:var(--red); }
+  input, select { background:#0b0d12; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:9px 11px; font:inherit; }
+  .tabs { display:flex; gap:10px; padding:20px 28px 0; }
+  .tab { padding:12px 22px; border-radius:10px 10px 0 0; border:1px solid var(--line); border-bottom:none; background:var(--card); color:var(--dim); font-weight:700; letter-spacing:1px; cursor:pointer; }
+  .tab.active { color:var(--text); background:var(--accent); border-color:var(--accent); }
+  main { padding:0 28px 40px; }
+  .panel { border:1px solid var(--line); border-top:3px solid var(--accent); background:var(--card); border-radius:0 10px 10px 10px; padding:22px; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:18px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .box { border:1px solid var(--line); border-radius:10px; padding:16px; background:#12151c; }
+  .box h3 { margin:0 0 10px; font-size:16px; }
+  .drop { border:2px dashed var(--line); border-radius:10px; padding:26px; text-align:center; color:var(--dim); transition:.15s; }
+  .drop.over { border-color:var(--accent2); color:var(--text); background:rgba(255,255,255,.03); }
+  table { width:100%; border-collapse:collapse; margin-top:8px; }
+  th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); font-size:14px; }
+  th { color:var(--dim); font-weight:600; }
+  td.mono, .mono { font-family: Consolas, monospace; font-size:12px; color:var(--dim); }
+  .pill { display:inline-block; padding:2px 8px; border-radius:20px; font-size:12px; background:#252a36; color:var(--dim); }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .msg { margin-top:10px; min-height:20px; }
+  .ok { color:var(--green); } .err { color:var(--red); }
+  .bar { height:8px; border-radius:4px; background:#252a36; overflow:hidden; margin-top:6px; }
+  .bar > div { height:100%; width:0; background:var(--accent2); transition:width .1s; }
+  #login { max-width:380px; margin:12vh auto; text-align:center; }
+  #login .panel { border-radius:12px; }
+  pre { white-space:pre-wrap; max-height:260px; overflow:auto; background:#0b0d12; padding:10px; border-radius:8px; font-size:12px; color:var(--dim); }
+  .filter { display:flex; gap:6px; margin:8px 0; }
+  .filter button.on { background:var(--accent); border-color:var(--accent); }
+</style>
+</head>
+<body style="--accent:var(--citizen); --accent2:var(--citizen2)">
+<header>
+  <div><h1>CITIZEN LAUNCHER · Panneau des mods</h1><div class="sub">Ce que tu publies ici est installé automatiquement chez les joueurs au prochain clic sur « Jouer ».</div></div>
+  <div class="spacer"></div>
+  <button id="logout" style="display:none" onclick="logout()">Se déconnecter</button>
+</header>
+
+<div id="login">
+  <div class="panel">
+    <h2 style="margin-top:0">Connexion admin</h2>
+    <p class="sub" style="color:var(--dim)">Le mot de passe est dans <span class="mono">config/citizenmodsadmin.properties</span> sur le serveur (FTP).</p>
+    <input id="pw" type="password" placeholder="Mot de passe" style="width:100%" onkeydown="if(event.key==='Enter')login()">
+    <div style="margin-top:12px"><button class="primary" style="width:100%" onclick="login()">Se connecter</button></div>
+    <div id="loginmsg" class="msg err"></div>
+  </div>
+</div>
+
+<div id="app" style="display:none">
+  <div class="tabs" id="tabs"></div>
+  <main><div class="panel" id="panel"></div></main>
+</div>
+
+<script>
+const DIRS = { mods: "Mods", resourcepacks: "Resource packs", shaderpacks: "Shaders", config: "Configurations" };
+let token = localStorage.getItem("cma_token") || "";
+let state = null, current = localStorage.getItem("cma_server") || "", filter = "all";
+
+function api(path, opts = {}) {
+  opts.headers = Object.assign({ "X-Token": token }, opts.headers || {});
+  return fetch(path, opts).then(async r => {
+    const j = await r.json().catch(() => ({ ok: false, error: "réponse illisible" }));
+    if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error(j.error || "session expirée"); }
+    if (!j.ok) throw new Error(j.error || "erreur");
+    return j;
+  });
+}
+function showLogin() { document.getElementById("login").style.display = ""; document.getElementById("app").style.display = "none"; document.getElementById("logout").style.display = "none"; }
+function login() {
+  const pw = document.getElementById("pw").value;
+  api("/api/login", { method: "POST", body: JSON.stringify({ password: pw }) })
+    .then(j => { token = j.token; localStorage.setItem("cma_token", token); load(); })
+    .catch(e => document.getElementById("loginmsg").textContent = e.message);
+}
+function logout() { token = ""; localStorage.removeItem("cma_token"); showLogin(); }
+function load() {
+  return api("/api/state").then(j => {
+    state = j;
+    if (!state.servers.find(s => s.id === current)) current = state.servers[0]?.id || "";
+    document.getElementById("login").style.display = "none";
+    document.getElementById("app").style.display = "";
+    document.getElementById("logout").style.display = "";
+    render();
+  }).catch(() => {});
+}
+function theme(id) { return id === "citizen" ? ["var(--citizen)", "var(--citizen2)"] : ["var(--tld)", "var(--tld2)"]; }
+function size(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " Mo" : (n / 1024).toFixed(0) + " Ko"; }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function render() {
+  const srv = state.servers.find(s => s.id === current);
+  const [a, a2] = theme(current);
+  document.body.style.setProperty("--accent", a); document.body.style.setProperty("--accent2", a2);
+  localStorage.setItem("cma_server", current);
+  document.getElementById("tabs").innerHTML = state.servers.map(s =>
+    `<div class="tab ${s.id === current ? "active" : ""}" style="${s.id === current ? `background:${theme(s.id)[0]};border-color:${theme(s.id)[0]}` : ""}" onclick="current='${s.id}';filter='all';render()">${esc(s.name)}</div>`).join("");
+  const files = srv.files.filter(f => filter === "all" || f.dir === filter);
+  const counts = Object.keys(DIRS).map(d => `<button class="${filter === d ? "on" : ""}" onclick="filter='${d}';render()">${DIRS[d]} (${srv.files.filter(f => f.dir === d).length})</button>`).join("");
+  document.getElementById("panel").innerHTML = `
+    <div class="row" style="justify-content:space-between">
+      <div><h2 style="margin:0">${esc(srv.name)}</h2>
+        <div class="sub" style="color:var(--dim)">Version publiée : <b>1.${srv.meta.revision}</b> · dernière modification ${new Date(srv.meta.updated).toLocaleString("fr-FR")}</div></div>
+      <div class="mono">Manifeste du launcher : ${esc(srv.manifest)}</div>
+    </div>
+    <div class="grid" style="margin-top:18px">
+      <div class="box">
+        <h3>Ajouter des fichiers pour les joueurs de ${esc(srv.name)}</h3>
+        <div class="row" style="margin-bottom:10px"><label>Dossier :</label>
+          <select id="dir">${Object.keys(DIRS).map(d => `<option value="${d}">${DIRS[d]}</option>`).join("")}</select></div>
+        <div id="drop" class="drop">Glisse tes fichiers ici<br>ou <label style="color:var(--text);text-decoration:underline;cursor:pointer">choisis-les<input id="file" type="file" multiple style="display:none"></label></div>
+        <div id="up"></div>
+        <div id="msg" class="msg"></div>
+      </div>
+      <div class="box">
+        <h3>Versions du jeu</h3>
+        <div class="row"><label>Minecraft</label><input id="mc" value="${esc(srv.meta.minecraft)}" size="8">
+          <label>NeoForge</label><input id="nf" value="${esc(srv.meta.neoforge)}" size="10"></div>
+        <label class="row" style="margin-top:10px"><input id="force" type="checkbox" ${srv.meta.force ? "checked" : ""}> Forcer la mise à jour (même si le joueur l'a désactivée)</label>
+        <div class="row" style="margin-top:12px"><button class="primary" onclick="saveVersions()">Enregistrer les versions</button>
+          <button onclick="bump()">Republier (forcer une nouvelle version)</button></div>
+        <h3 style="margin-top:18px">Journal</h3>
+        <pre id="journal">Chargement…</pre>
+      </div>
+    </div>
+    <div class="box" style="margin-top:18px">
+      <h3>Fichiers publiés (${srv.files.length})</h3>
+      <div class="filter"><button class="${filter === "all" ? "on" : ""}" onclick="filter='all';render()">Tout</button>${counts}</div>
+      ${files.length ? `<table><tr><th>Fichier</th><th>Dossier</th><th>Taille</th><th>SHA-256</th><th></th></tr>
+        ${files.map(f => `<tr><td>${esc(f.name)}</td><td><span class="pill">${DIRS[f.dir]}</span></td><td>${size(f.size)}</td>
+          <td class="mono">${f.sha256.slice(0, 16)}…</td>
+          <td style="text-align:right"><button class="danger" onclick="del('${f.dir}', ${JSON.stringify(f.name).replace(/"/g, "&quot;")})">Retirer</button></td></tr>`).join("")}</table>`
+        : `<p style="color:var(--dim)">Aucun fichier ici pour le moment.</p>`}
+    </div>`;
+  const drop = document.getElementById("drop");
+  ["dragenter", "dragover"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", ev => upload([...ev.dataTransfer.files]));
+  document.getElementById("file").addEventListener("change", ev => upload([...ev.target.files]));
+  api("/api/journal?server=" + current).then(j => { const el = document.getElementById("journal"); el.textContent = j.journal || "Aucune modification pour le moment."; el.scrollTop = el.scrollHeight; }).catch(() => {});
+}
+
+function setMsg(text, ok) { const m = document.getElementById("msg"); if (m) { m.textContent = text; m.className = "msg " + (ok ? "ok" : "err"); } }
+
+async function upload(list) {
+  const dir = document.getElementById("dir").value;
+  const up = document.getElementById("up");
+  let done = 0;
+  for (const f of list) {
+    if (dir === "mods" && !f.name.toLowerCase().endsWith(".jar")) { setMsg(`${f.name} : un mod doit être un .jar`, false); continue; }
+    const line = document.createElement("div");
+    line.innerHTML = `<div class="row" style="justify-content:space-between;margin-top:10px"><span>${esc(f.name)}</span><span class="sub">${size(f.size)}</span></div><div class="bar"><div></div></div>`;
+    up.appendChild(line);
+    try {
+      await new Promise((res, rej) => {
+        const x = new XMLHttpRequest();
+        x.open("PUT", `/api/upload?server=${current}&dir=${dir}&name=${encodeURIComponent(f.name)}`);
+        x.setRequestHeader("X-Token", token);
+        x.upload.onprogress = e => { if (e.lengthComputable) line.querySelector(".bar>div").style.width = (100 * e.loaded / e.total) + "%"; };
+        x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (_) {} x.status === 200 && j.ok ? res() : rej(new Error(j.error || ("erreur " + x.status))); };
+        x.onerror = () => rej(new Error("connexion perdue"));
+        x.send(f);
+      });
+      done++;
+    } catch (e) { setMsg(`${f.name} : ${e.message}`, false); }
+  }
+  await load();
+  if (done) setMsg(`${done} fichier(s) publié(s) pour ${state.servers.find(s => s.id === current).name}.`, true);
+}
+function del(dir, name) {
+  if (!confirm(`Retirer « ${name} » pour tous les joueurs de ce serveur ?\n(Le fichier est gardé dans la corbeille du serveur.)`)) return;
+  api(`/api/delete?server=${current}&dir=${dir}&name=${encodeURIComponent(name)}`, { method: "POST" }).then(load).then(() => setMsg(`${name} retiré.`, true)).catch(e => setMsg(e.message, false));
+}
+function saveVersions() {
+  const body = { minecraft: document.getElementById("mc").value, neoforge: document.getElementById("nf").value, force: document.getElementById("force").checked };
+  api(`/api/versions?server=${current}`, { method: "POST", body: JSON.stringify(body) }).then(load).then(() => setMsg("Versions enregistrées.", true)).catch(e => setMsg(e.message, false));
+}
+function bump() { api(`/api/bump?server=${current}`, { method: "POST" }).then(load).then(() => setMsg("Nouvelle version publiée.", true)).catch(e => setMsg(e.message, false)); }
+
+if (token) load(); else showLogin();
+</script>
+</body>
+</html>

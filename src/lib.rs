@@ -9,6 +9,11 @@ pub mod servers;
 pub mod targets;
 pub mod theme;
 pub mod install_ui;
+pub mod status;
+pub mod prism;
+pub mod remote;
+pub mod sync;
+pub mod instance;
 
 use std::sync::{Arc, Mutex};
 

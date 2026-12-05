@@ -1,30 +1,39 @@
-# Installateur Citizen
+# Citizen Launcher — CITIZEN & THE LAST DAY
 
-Un seul fichier pour les joueurs : **CitizenInstaller.exe**
-→ https://github.com/yann62155-collab/citizenlauncher/releases/latest/download/CitizenInstaller.exe
+Un seul launcher pour deux univers, chacun dans **sa propre instance** (mods, configs, resource packs, sauvegardes, logs et réglages Java séparés).
 
-Aucun compte à créer : l'installateur cherche tous les launchers Minecraft du PC, propose celui que le joueur utilise le plus récemment, et installe Citizen dessus (Minecraft 1.21.1, NeoForge 21.1.215, Citizen Updater, serveur `mc312.boxtoplay.com:26861` dans la liste multijoueur). Citizen Updater télécharge ensuite tous les mods du serveur au premier lancement.
+- **Joueurs** : `CitizenLauncher-Setup.exe` (dernière Release) → https://github.com/yann62155-collab/citizenlauncher/releases/latest/download/CitizenLauncher-Setup.exe
+- **Admin** : panneau web des mods `http://mc312.boxtoplay.com:30110` (mod serveur `citizenmodsadmin`).
 
-## Launchers reconnus
+## Connexion Minecraft (sans Azure)
 
-| Launcher | Installation |
-|---|---|
-| Launcher officiel (classique ou application Xbox) | Automatique : NeoForge, Citizen Updater dans `.minecraft\mods`, serveur dans la liste et profil « Citizen ». Le launcher doit être fermé. |
-| Prism Launcher, PolyMC, PollyMC | Automatique : instance « Citizen » qui rejoint le serveur au lancement. Bouton « Jouer à Citizen » à la fin. |
-| MultiMC, UltimMC, Prism portable | Automatique (cherchés sur le Bureau, Téléchargements, Documents, C:\, D:\…). |
-| CurseForge, GDLauncher, ATLauncher | `Citizen.zip` créé sur le Bureau, à importer en 1 clic. |
-| Modrinth App | `Citizen.mrpack` créé et ouvert directement dans Modrinth App. |
-| AZ Launcher, Lunar, Badlion, Feather | Détectés mais signalés incompatibles (ils ne chargent pas NeoForge). |
-| Autre | Option « fichier modpack » toujours disponible. |
+Le launcher utilise un moteur de jeu intégré, **Prism Launcher** (portable, téléchargé au premier clic sur Jouer dans `%APPDATA%\.citizen\prism`). Prism est déjà autorisé par Mojang : la connexion Microsoft officielle se fait dans sa fenêtre la première fois, puis plus jamais. Le mot de passe ne passe jamais par Citizen. Aucune application Azure à créer.
 
-Si Citizen est déjà installé sur un launcher, le bouton devient « Réparer / mettre à jour ».
+## Publier des mods (panneau 30110)
+
+1. Mets `citizenmodsadmin-*.jar` (Release) dans le dossier `mods` du serveur CITIZEN par FTP, redémarre.
+2. Le mot de passe est créé dans `config/citizenmodsadmin.properties` (lis-le par FTP).
+3. Ouvre `http://mc312.boxtoplay.com:30110`, connecte-toi, choisis l'onglet **CITIZEN** ou **THE LAST DAY**, glisse les fichiers (Mods, Resource packs, Shaders, Configurations).
+4. Chaque changement crée une nouvelle version : les joueurs la reçoivent au prochain « Jouer ». Les versions Minecraft/NeoForge se changent aussi dans le panneau ; « Forcer la mise à jour » ignore le réglage « mises à jour automatiques » des joueurs.
+
+Les fichiers sont rangés sur le serveur dans `citizen-launcher/citizen/…` et `citizen-launcher/thelastday/…` : jamais mélangés. Un fichier retiré va dans `.corbeille`.
+Pour CITIZEN, les mods du dossier `mods` du serveur (Citizen Updater, port 30022) sont aussi envoyés automatiquement.
+
+## Configuration distante
+
+`serveurs/launcher.json` (ce dépôt) : noms, adresses (celle de THE LAST DAY est à remplir), atouts affichés, actualités, annonce, version minimale du launcher. Modifie-le sur GitHub : les launchers le relisent au démarrage.
+
+## Côté joueur
+
+- Mises à jour : seuls les fichiers manquants/modifiés sont téléchargés (4 en parallèle, reprise après coupure, SHA-256).
+- Rien de personnel n'est supprimé : un fichier remplacé ou retiré est sauvegardé dans `<instance>/minecraft/.citizen/sauvegardes`. « Version précédente » restaure la sauvegarde.
+- « Mods en trop… » liste les mods ajoutés à la main et ne les met de côté qu'avec l'accord du joueur.
+- Journal de chaque instance : `.citizen/journal.log` (bouton Journal).
+- Paramètres par serveur : RAM, arguments JVM, Java, résolution, plein écran, mises à jour auto.
+- « Installer sur un autre launcher » : l'ancien installateur (officiel, Prism, CurseForge, Modrinth…).
 
 ## Compilation
 
-Chaque envoi sur `main` lance GitHub Actions (gratuit sur un dépôt public) : tests, test d'installation complète sous Windows, puis Release avec `CitizenInstaller.exe`.
+GitHub Actions (gratuit, dépôt public) : test du panneau, tests du launcher, test réel sous Windows (Java, NeoForge, Prism, deux instances), installateur NSIS, Release.
 
-## Réglages
-
-`src/config.rs` : adresse du serveur, versions, dépôt de Citizen Updater, RAM des profils (6 Go par défaut).
-
-Polices : Cinzel et EB Garamond (licence SIL OFL, `assets/fonts`). Illustration générée par `outils/fond.py`.
+Polices : Inter, Cinzel, EB Garamond, Black Ops One (SIL OFL, `assets/fonts`). Illustrations : `outils/fond.py`, `outils/apocalypse.py`.

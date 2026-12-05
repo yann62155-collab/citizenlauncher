@@ -9,14 +9,44 @@ permissions:
   contents: write
 
 jobs:
+  panneau:
+    name: Panneau des mods (mod serveur)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: panneau-mods
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - run: gradle build --no-daemon
+      - name: Test du panneau (connexion, envoi, séparation des serveurs, reprise, retrait)
+        run: |
+          GSON=$(find ~/.gradle -name 'gson-2*.jar' | grep -v sources | head -1)
+          SLF=$(find ~/.gradle -name 'slf4j-api-*.jar' | grep -v sources | head -1)
+          JAR=$(ls build/libs/citizenmodsadmin-*.jar | grep -v sources | head -1)
+          echo "$GSON $SLF $JAR"
+          java -cp "$JAR:$GSON:$SLF" test/Harness.java
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panneau
+          path: panneau-mods/build/libs/citizenmodsadmin-*.jar
+
   windows:
+    name: Launcher Windows
     runs-on: windows-latest
+    needs: panneau
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Intégrer la dernière version de Citizen Updater dans l'exe
+      - name: Intégrer la dernière version de Citizen Updater dans l'installateur
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -24,22 +54,40 @@ jobs:
           New-Item -ItemType Directory -Force assets/updater | Out-Null
           gh release download -R yann62155-collab/citizenupdater --pattern "*.jar" -D assets/updater --clobber
           Get-ChildItem assets/updater -Filter "*sources*" | Remove-Item
-          Get-ChildItem assets/updater
           if (-not (Get-ChildItem assets/updater -Filter "*.jar")) { throw "Citizen Updater introuvable" }
 
-      - name: Tests rapides
+      - name: Tests (moteur de mise à jour, config, chemins)
         run: cargo test --release
 
-      - name: Test complet (officiel + NeoForge 21.1.215, Prism, CurseForge, Modrinth, Citizen Updater)
+      - name: Test complet (Java, NeoForge 21.1.215, Prism, modpacks)
         run: cargo test --release -- --ignored --nocapture
 
       - name: Compilation
         run: cargo build --release
 
+      - name: Installateur NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            $env:Path += ";C:\Program Files (x86)\NSIS"
+            if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress; $env:Path += ";C:\Program Files (x86)\NSIS" }
+          }
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          makensis /DVERSION=$v installateur-nsis/CitizenLauncher.nsi
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: panneau
+          path: panneau
+
       - name: Publication de la Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.${{ github.run_number }}
-          name: Installateur Citizen v2.0.${{ github.run_number }}
+          tag_name: v3.0.${{ github.run_number }}
+          name: Citizen Launcher v3.0.${{ github.run_number }}
           make_latest: true
-          files: target/release/CitizenInstaller.exe
+          files: |
+            target/release/CitizenLauncher-Setup.exe
+            target/release/CitizenLauncher.exe
+            target/release/CitizenInstaller.exe
+            panneau/citizenmodsadmin-*.jar

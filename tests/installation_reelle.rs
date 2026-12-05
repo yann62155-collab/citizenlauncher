@@ -63,3 +63,37 @@ fn updater_toujours_installe() {
     assert_eq!(n, 1, "une seule copie attendue");
     assert!(zip::ZipArchive::new(std::fs::File::open(&jar).unwrap()).is_ok());
 }
+
+/// Moteur de jeu intégré + deux instances bien séparées (lancé sur GitHub Actions).
+#[test]
+#[ignore]
+fn prism_et_deux_instances_separees() {
+    let p = citizen::Progress::new();
+    let exe = citizen::prism::ensure(&p).expect("Prism Launcher portable");
+    assert!(exe.is_file());
+    let java = citizen::java::ensure_java(&p, true).expect("java");
+    let (cfg, _) = citizen::remote::load();
+    let mut dirs = vec![];
+    for srv in &cfg.servers {
+        let m = citizen::sync::Manifest {
+            id: srv.id.clone(),
+            version: "test".into(),
+            minecraft: "1.21.1".into(),
+            neoforge: "21.1.215".into(),
+            managed_dirs: vec!["mods".into()],
+            files: vec![],
+            force: false,
+            offline: false,
+        };
+        let game = citizen::instance::write_instance(srv, &m, &Default::default(), &java).expect("instance");
+        let inst = game.parent().unwrap();
+        assert!(inst.join("instance.cfg").is_file() && inst.join("mmc-pack.json").is_file());
+        for d in ["mods", "config", "resourcepacks", "saves", "logs"] {
+            assert!(game.join(d).is_dir(), "{d} manquant pour {}", srv.id);
+        }
+        println!("{} -> {}", srv.name, game.display());
+        dirs.push(game);
+    }
+    assert_eq!(dirs.len(), 2);
+    assert_ne!(dirs[0], dirs[1], "les deux serveurs doivent avoir des dossiers différents");
+}
