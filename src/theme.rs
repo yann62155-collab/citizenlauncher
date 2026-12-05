@@ -105,6 +105,16 @@ pub fn background(ctx: &egui::Context) -> Option<TextureHandle> {
     texture(ctx, "fond", include_bytes!("../assets/fond.png"))
 }
 
+/// Comme `paint_cover_tint`, avec un ancrage vertical (0 = haut de l'image, 1 = bas).
+pub fn paint_cover_anchor(painter: &egui::Painter, tex: &TextureHandle, rect: Rect, tint: Color32, ay: f32) {
+    let ts = tex.size_vec2();
+    let scale = (rect.width() / ts.x).max(rect.height() / ts.y);
+    let shown = egui::vec2(rect.width() / (ts.x * scale), rect.height() / (ts.y * scale));
+    let top = (1.0 - shown.y) * ay.clamp(0.0, 1.0);
+    let uv = Rect::from_min_size(Pos2::new((1.0 - shown.x) / 2.0, top), shown);
+    painter.image(tex.id(), rect, uv, tint);
+}
+
 /// Peint l'image en mode « couvrir » sur `rect`, avec une teinte.
 pub fn paint_cover_tint(painter: &egui::Painter, tex: &TextureHandle, rect: Rect, tint: Color32) {
     let ts = tex.size_vec2();

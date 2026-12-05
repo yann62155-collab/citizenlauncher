@@ -419,7 +419,7 @@ impl App {
         if let Some(t) = self.tex.get(if srv.theme == "apocalypse" { "apocalypse" } else { "fantasy" }) {
             let zoom = 1.0 + 0.03 * h;
             let inner = Rect::from_center_size(art.center(), art.size() * zoom);
-            theme::paint_cover_tint(&ui.painter_at(art), t, inner, Color32::WHITE);
+            theme::paint_cover_anchor(&ui.painter_at(art), t, inner, Color32::WHITE, if srv.theme == "apocalypse" { 0.9 } else { 0.6 });
         }
         theme::gradient(&p, Rect::from_min_max(Pos2::new(art.left(), art.center().y), art.max), Color32::TRANSPARENT, CARD);
         p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0 + h, if h > 0.0 { acc_hi } else { LINE }), egui::StrokeKind::Inside);
