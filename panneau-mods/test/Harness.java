@@ -30,7 +30,7 @@ public class Harness {
         check(noauth.statusCode() == 401, "API protégée");
         byte[] jar = new byte[200_000];
         new java.util.Random(1).nextBytes(jar);
-        var up = c.send(HttpRequest.newBuilder(URI.create(base + "/api/upload?server=thelastday&dir=mods&name=" + java.net.URLEncoder.encode("Mon Mod+1.jar", "UTF-8")))
+        var up = c.send(HttpRequest.newBuilder(URI.create(base + "/api/upload?server=thelastday&dir=mods&name=" + java.net.URLEncoder.encode("Mon Mod+1.jar", "UTF-8").replace("+", "%20").replace("%20Mod%201", "%20Mod%2B1")))
                 .header("X-Token", token).PUT(HttpRequest.BodyPublishers.ofByteArray(jar)).build(), HttpResponse.BodyHandlers.ofString());
         check(up.statusCode() == 200, "envoi d'un mod pour THE LAST DAY : " + up.body());
         var evil = c.send(HttpRequest.newBuilder(URI.create(base + "/api/upload?server=thelastday&dir=mods&name=..%2F..%2Fx.jar"))
@@ -45,7 +45,7 @@ public class Harness {
         check(java.util.Arrays.equals(full.body(), jar), "téléchargement complet identique");
         var part = c.send(HttpRequest.newBuilder(URI.create(url)).header("Range", "bytes=150000-").build(), HttpResponse.BodyHandlers.ofByteArray());
         check(part.statusCode() == 206 && part.body().length == 50_000, "reprise (Range)");
-        var del = c.send(HttpRequest.newBuilder(URI.create(base + "/api/delete?server=thelastday&dir=mods&name=" + java.net.URLEncoder.encode("Mon Mod+1.jar", "UTF-8")))
+        var del = c.send(HttpRequest.newBuilder(URI.create(base + "/api/delete?server=thelastday&dir=mods&name=" + java.net.URLEncoder.encode("Mon Mod+1.jar", "UTF-8").replace("+", "%20").replace("%20Mod%201", "%20Mod%2B1")))
                 .header("X-Token", token).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
         check(del.statusCode() == 200, "retrait");
         var m3 = c.send(HttpRequest.newBuilder(URI.create(base + "/manifest/thelastday.json")).build(), HttpResponse.BodyHandlers.ofString());
