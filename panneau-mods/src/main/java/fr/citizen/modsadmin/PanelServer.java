@@ -122,6 +122,10 @@ public final class PanelServer {
                 String id = r.path().substring(10, r.path().length() - 5);
                 if (!store.hasServer(id)) { send(out, 404, "text/plain", "serveur inconnu"); return; }
                 send(out, 200, "application/json; charset=utf-8", store.manifest(id));
+            } else if (r.method().equals("GET") && r.path().equals("/launcher/latest.json")) {
+                send(out, 200, "application/json; charset=utf-8", store.launcherLatest());
+            } else if ((r.method().equals("GET") || r.method().equals("HEAD")) && r.path().equals("/launcher/CitizenLauncher.exe")) {
+                servePath(r, out, store.launcherExe());
             } else if ((r.method().equals("GET") || r.method().equals("HEAD")) && r.path().startsWith("/files/")) {
                 serveFile(r, out);
             } else if (r.path().startsWith("/api/")) {
@@ -218,6 +222,35 @@ public final class PanelServer {
                 store.bump(id, "mise à jour forcée par l'admin");
                 json(out, 200, ok());
             }
+            case "/api/launcher" -> {
+                JsonObject o = ok();
+                o.add("launcher", GSON.fromJson(store.launcherLatest(), JsonObject.class));
+                o.addProperty("journal", store.launcherJournal());
+                o.addProperty("public", settings.publicUrl + "/launcher/latest.json");
+                json(out, 200, o);
+            }
+            case "/api/launcher/upload" -> {
+                String version = r.query().getOrDefault("version", "").trim();
+                long len = r.length();
+                if (!version.matches("[0-9]+(\\.[0-9]+){1,3}")) { json(out, 400, err("numéro de version invalide (ex. 3.0.9)")); return; }
+                if (len <= 0 || len > 200L * 1024 * 1024) { json(out, 413, err("fichier vide ou trop gros")); return; }
+                store.saveLauncher(r.body(), len, version, r.query().getOrDefault("notes", ""), "1".equals(r.query().get("mandatory")));
+                json(out, 200, ok());
+            }
+            case "/api/launcher/github" -> {
+                JsonObject body = GSON.fromJson(readBody(r, 8192), JsonObject.class);
+                String notes = body != null && body.has("notes") ? body.get("notes").getAsString() : "";
+                boolean mandatory = body != null && body.has("mandatory") && body.get("mandatory").getAsBoolean();
+                String v = store.importLauncherFromGitHub("yann62155-collab/citizenlauncher", notes, mandatory);
+                JsonObject o = ok();
+                o.addProperty("version", v);
+                json(out, 200, o);
+            }
+            case "/api/launcher/info" -> {
+                JsonObject body = GSON.fromJson(readBody(r, 8192), JsonObject.class);
+                store.setLauncherInfo(body.has("notes") ? body.get("notes").getAsString() : "", body.has("mandatory") && body.get("mandatory").getAsBoolean());
+                json(out, 200, ok());
+            }
             case "/api/journal" -> {
                 JsonObject o = ok();
                 o.addProperty("journal", store.journal(id));
@@ -232,7 +265,10 @@ public final class PanelServer {
     private void serveFile(Request r, OutputStream out) throws IOException {
         String[] p = r.path().substring(7).split("/", 3);
         if (p.length < 3) { send(out, 404, "text/plain", "introuvable"); return; }
-        Path f = store.resolve(p[0], p[1], p[2]);
+        servePath(r, out, store.resolve(p[0], p[1], p[2]));
+    }
+
+    private void servePath(Request r, OutputStream out, Path f) throws IOException {
         if (f == null || !Files.isRegularFile(f)) { send(out, 404, "text/plain", "introuvable"); return; }
         long size = Files.size(f);
         long start = 0;

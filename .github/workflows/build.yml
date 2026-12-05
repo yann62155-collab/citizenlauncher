@@ -46,6 +46,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      - name: Numéro de version du launcher (= numéro de la Release)
+        shell: pwsh
+        run: |
+          (Get-Content Cargo.toml) -replace '^version = "3\.0\.0"', 'version = "3.0.${{ github.run_number }}"' | Set-Content Cargo.toml
+          Select-String -Path Cargo.toml -Pattern '^version'
+
       - name: Intégrer la dernière version de Citizen Updater dans l'installateur
         shell: pwsh
         env:

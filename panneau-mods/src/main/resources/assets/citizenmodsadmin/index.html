@@ -94,24 +94,26 @@ function logout() { token = ""; localStorage.removeItem("cma_token"); showLogin(
 function load() {
   return api("/api/state").then(j => {
     state = j;
-    if (!state.servers.find(s => s.id === current)) current = state.servers[0]?.id || "";
+    if (current !== "_launcher" && !state.servers.find(s => s.id === current)) current = state.servers[0]?.id || "";
     document.getElementById("login").style.display = "none";
     document.getElementById("app").style.display = "";
     document.getElementById("logout").style.display = "";
     render();
   }).catch(() => {});
 }
-function theme(id) { return id === "citizen" ? ["var(--citizen)", "var(--citizen2)"] : ["var(--tld)", "var(--tld2)"]; }
+function theme(id) { return id === "citizen" ? ["var(--citizen)", "var(--citizen2)"] : id === "_launcher" ? ["#2f6fd6", "#4a86ea"] : ["var(--tld)", "var(--tld2)"]; }
 function size(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " Mo" : (n / 1024).toFixed(0) + " Ko"; }
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
 function render() {
-  const srv = state.servers.find(s => s.id === current);
   const [a, a2] = theme(current);
   document.body.style.setProperty("--accent", a); document.body.style.setProperty("--accent2", a2);
   localStorage.setItem("cma_server", current);
-  document.getElementById("tabs").innerHTML = state.servers.map(s =>
-    `<div class="tab ${s.id === current ? "active" : ""}" style="${s.id === current ? `background:${theme(s.id)[0]};border-color:${theme(s.id)[0]}` : ""}" onclick="current='${s.id}';filter='all';render()">${esc(s.name)}</div>`).join("");
+  const tabs = state.servers.map(s => ({ id: s.id, name: s.name })).concat([{ id: "_launcher", name: "⟳ LAUNCHER" }]);
+  document.getElementById("tabs").innerHTML = tabs.map(s =>
+    `<div class="tab ${s.id === current ? "active" : ""}" style="${s.id === current ? `background:${theme(s.id)[0]};border-color:${theme(s.id)[0]}` : ""}${s.id === "_launcher" ? ";margin-left:auto" : ""}" onclick="current='${s.id}';filter='all';render()">${esc(s.name)}</div>`).join("");
+  if (current === "_launcher") { renderLauncher(); return; }
+  const srv = state.servers.find(s => s.id === current);
   const files = srv.files.filter(f => filter === "all" || f.dir === filter);
   const counts = Object.keys(DIRS).map(d => `<button class="${filter === d ? "on" : ""}" onclick="filter='${d}';render()">${DIRS[d]} (${srv.files.filter(f => f.dir === d).length})</button>`).join("");
   document.getElementById("panel").innerHTML = `
@@ -193,6 +195,81 @@ function saveVersions() {
   api(`/api/versions?server=${current}`, { method: "POST", body: JSON.stringify(body) }).then(load).then(() => setMsg("Versions enregistrées.", true)).catch(e => setMsg(e.message, false));
 }
 function bump() { api(`/api/bump?server=${current}`, { method: "POST" }).then(load).then(() => setMsg("Nouvelle version publiée.", true)).catch(e => setMsg(e.message, false)); }
+
+// ---------- Mise à jour du launcher ----------
+function renderLauncher() {
+  const panel = document.getElementById("panel");
+  panel.innerHTML = `<p style="color:var(--dim)">Chargement…</p>`;
+  api("/api/launcher").then(j => {
+    const l = j.launcher;
+    panel.innerHTML = `
+      <div class="row" style="justify-content:space-between">
+        <div><h2 style="margin:0">Citizen Launcher</h2>
+          <div class="sub" style="color:var(--dim)">Version publiée pour les joueurs : <b>${l.version ? esc(l.version) : "aucune"}</b>
+          ${l.version ? ` · ${size(l.size)} · ${l.mandatory ? '<span class="err">obligatoire</span>' : "facultative"}` : ""}</div></div>
+        <div class="mono">Lu par les launchers : ${esc(j.public)}</div>
+      </div>
+      <p style="color:var(--dim)">Au démarrage, chaque launcher compare sa version avec celle-ci. S'il est plus ancien, il propose de se mettre à jour
+        (ou le fait tout seul si la mise à jour est obligatoire), puis redémarre. Les jeux et les mods des joueurs ne sont pas touchés.</p>
+      <div class="grid" style="margin-top:14px">
+        <div class="box">
+          <h3>Option 1 · Récupérer la dernière version sur GitHub</h3>
+          <p style="color:var(--dim);margin-top:0">Prend <span class="mono">CitizenLauncher.exe</span> de la dernière Release du dépôt <span class="mono">citizenlauncher</span>.</p>
+          <label class="row"><input id="gh-mand" type="checkbox"> Mise à jour obligatoire</label>
+          <input id="gh-notes" placeholder="Nouveautés (facultatif, sinon le titre de la Release)" style="width:100%;margin-top:10px">
+          <div style="margin-top:12px"><button class="primary" onclick="launcherGithub()">⟳ Publier la dernière version GitHub</button></div>
+        </div>
+        <div class="box">
+          <h3>Option 2 · Envoyer un CitizenLauncher.exe</h3>
+          <div class="row"><label>Version</label><input id="up-ver" placeholder="ex. 3.0.9" size="10">
+            <label class="row"><input id="up-mand" type="checkbox"> Obligatoire</label></div>
+          <input id="up-notes" placeholder="Nouveautés pour les joueurs" style="width:100%;margin-top:10px">
+          <div id="ldrop" class="drop" style="margin-top:12px">Glisse CitizenLauncher.exe ici ou <label style="color:var(--text);text-decoration:underline;cursor:pointer">choisis-le<input id="lfile" type="file" accept=".exe" style="display:none"></label></div>
+          <div class="bar" style="display:none" id="lbar"><div></div></div>
+        </div>
+      </div>
+      ${l.version ? `<div class="box" style="margin-top:18px">
+        <h3>Version publiée</h3>
+        <input id="info-notes" value="${esc(l.notes)}" placeholder="Nouveautés" style="width:100%">
+        <label class="row" style="margin-top:10px"><input id="info-mand" type="checkbox" ${l.mandatory ? "checked" : ""}> Obligatoire (les joueurs ne peuvent pas jouer sans mettre à jour)</label>
+        <div style="margin-top:12px"><button onclick="launcherInfo()">Enregistrer</button></div>
+      </div>` : ""}
+      <div id="msg" class="msg"></div>
+      <div class="box" style="margin-top:18px"><h3>Journal</h3><pre>${esc(j.journal || "Aucune publication pour le moment.")}</pre></div>`;
+    const drop = document.getElementById("ldrop");
+    ["dragenter", "dragover"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add("over"); }));
+    ["dragleave", "drop"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove("over"); }));
+    drop.addEventListener("drop", ev => launcherUpload(ev.dataTransfer.files[0]));
+    document.getElementById("lfile").addEventListener("change", ev => launcherUpload(ev.target.files[0]));
+  }).catch(e => panel.innerHTML = `<p class="err">${esc(e.message)}</p>`);
+}
+function launcherGithub() {
+  setMsg("Téléchargement depuis GitHub…", true);
+  const body = { notes: document.getElementById("gh-notes").value, mandatory: document.getElementById("gh-mand").checked };
+  api("/api/launcher/github", { method: "POST", body: JSON.stringify(body) })
+    .then(j => { renderLauncher(); setTimeout(() => setMsg(`Version ${j.version} publiée pour tous les joueurs.`, true), 300); })
+    .catch(e => setMsg(e.message, false));
+}
+function launcherInfo() {
+  const body = { notes: document.getElementById("info-notes").value, mandatory: document.getElementById("info-mand").checked };
+  api("/api/launcher/info", { method: "POST", body: JSON.stringify(body) }).then(() => { renderLauncher(); setTimeout(() => setMsg("Enregistré.", true), 300); }).catch(e => setMsg(e.message, false));
+}
+function launcherUpload(f) {
+  if (!f) return;
+  const v = document.getElementById("up-ver").value.trim();
+  if (!/^[0-9]+(\.[0-9]+){1,3}$/.test(v)) { setMsg("Indique d'abord le numéro de version (ex. 3.0.9).", false); return; }
+  if (!f.name.toLowerCase().endsWith(".exe")) { setMsg("Il faut le fichier CitizenLauncher.exe.", false); return; }
+  const bar = document.getElementById("lbar"); bar.style.display = "";
+  const x = new XMLHttpRequest();
+  const mand = document.getElementById("up-mand").checked ? "1" : "0";
+  x.open("PUT", `/api/launcher/upload?version=${encodeURIComponent(v)}&mandatory=${mand}&notes=${encodeURIComponent(document.getElementById("up-notes").value)}`);
+  x.setRequestHeader("X-Token", token);
+  x.upload.onprogress = e => { if (e.lengthComputable) bar.firstElementChild.style.width = (100 * e.loaded / e.total) + "%"; };
+  x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (_) {}
+    if (x.status === 200 && j.ok) { renderLauncher(); setTimeout(() => setMsg(`Version ${v} publiée pour tous les joueurs.`, true), 300); } else setMsg(j.error || ("erreur " + x.status), false); };
+  x.onerror = () => setMsg("connexion perdue", false);
+  x.send(f);
+}
 
 if (token) load(); else showLogin();
 </script>

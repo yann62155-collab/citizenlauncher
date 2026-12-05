@@ -50,6 +50,21 @@ public class Harness {
         check(del.statusCode() == 200, "retrait");
         var m3 = c.send(HttpRequest.newBuilder(URI.create(base + "/manifest/thelastday.json")).build(), HttpResponse.BodyHandlers.ofString());
         check(!m3.body().contains("Mon Mod") && m3.body().contains("\"version\": \"1.2\""), "retiré du manifeste, nouvelle version");
+        // Mise à jour du launcher
+        var none = c.send(HttpRequest.newBuilder(URI.create(base + "/launcher/latest.json")).build(), HttpResponse.BodyHandlers.ofString());
+        check(none.statusCode() == 200 && none.body().contains("\"url\": \"\""), "aucun launcher publié au départ");
+        var notexe = c.send(HttpRequest.newBuilder(URI.create(base + "/api/launcher/upload?version=3.0.9&mandatory=1&notes=test"))
+                .header("X-Token", token).PUT(HttpRequest.BodyPublishers.ofByteArray("pas un exe".getBytes())).build(), HttpResponse.BodyHandlers.ofString());
+        check(notexe.statusCode() == 500 || notexe.body().contains("programme Windows"), "fichier non .exe refusé");
+        byte[] exe = new byte[50_000];
+        exe[0] = 'M'; exe[1] = 'Z';
+        var upl = c.send(HttpRequest.newBuilder(URI.create(base + "/api/launcher/upload?version=3.0.9&mandatory=1&notes=Nouveaut%C3%A9s"))
+                .header("X-Token", token).PUT(HttpRequest.BodyPublishers.ofByteArray(exe)).build(), HttpResponse.BodyHandlers.ofString());
+        check(upl.statusCode() == 200, "publication du launcher 3.0.9 : " + upl.body());
+        var latest = c.send(HttpRequest.newBuilder(URI.create(base + "/launcher/latest.json")).build(), HttpResponse.BodyHandlers.ofString());
+        check(latest.body().contains("\"version\": \"3.0.9\"") && latest.body().contains("\"mandatory\": true") && latest.body().contains("Nouveautés"), "latest.json : " + latest.body());
+        var got = c.send(HttpRequest.newBuilder(URI.create(base + "/launcher/CitizenLauncher.exe")).build(), HttpResponse.BodyHandlers.ofByteArray());
+        check(java.util.Arrays.equals(got.body(), exe), "téléchargement du launcher identique");
         p.stop();
         System.out.println("TOUS LES TESTS DU PANNEAU SONT OK");
     }

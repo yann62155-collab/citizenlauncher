@@ -201,6 +201,144 @@ public final class Store {
         return sb.toString();
     }
 
+    // ---------- Mise à jour du launcher ----------
+
+    private Path launcherDir() {
+        return root.resolve("_launcher");
+    }
+
+    public Path launcherExe() {
+        return launcherDir().resolve("CitizenLauncher.exe");
+    }
+
+    public synchronized JsonObject launcherMeta() {
+        try {
+            Path f = launcherDir().resolve("launcher.json");
+            if (Files.exists(f)) return GSON.fromJson(Files.readString(f), JsonObject.class);
+        } catch (Exception ignored) { }
+        JsonObject m = new JsonObject();
+        m.addProperty("version", "");
+        m.addProperty("notes", "");
+        m.addProperty("mandatory", false);
+        return m;
+    }
+
+    private void saveLauncherMeta(JsonObject m) throws IOException {
+        Files.createDirectories(launcherDir());
+        m.addProperty("updated", Instant.now().toString());
+        Files.writeString(launcherDir().resolve("launcher.json"), GSON.toJson(m));
+    }
+
+    /** Publie un nouveau CitizenLauncher.exe (vérifie que c'est bien un programme Windows). */
+    public synchronized void saveLauncher(InputStream body, long length, String version, String notes, boolean mandatory) throws IOException {
+        Files.createDirectories(launcherDir());
+        Path tmp = launcherDir().resolve("CitizenLauncher.exe.envoi");
+        try (var out = Files.newOutputStream(tmp)) {
+            byte[] buf = new byte[65536];
+            long left = length;
+            while (left > 0) {
+                int n = body.read(buf, 0, (int) Math.min(buf.length, left));
+                if (n < 0) throw new IOException("envoi interrompu");
+                out.write(buf, 0, n);
+                left -= n;
+            }
+        }
+        publishLauncher(tmp, version, notes, mandatory);
+    }
+
+    private void publishLauncher(Path tmp, String version, String notes, boolean mandatory) throws IOException {
+        byte[] head = new byte[2];
+        try (InputStream in = Files.newInputStream(tmp)) {
+            if (in.read(head) != 2 || head[0] != 'M' || head[1] != 'Z') {
+                Files.deleteIfExists(tmp);
+                throw new IOException("ce fichier n'est pas un programme Windows (.exe)");
+            }
+        }
+        Path exe = launcherExe();
+        if (Files.exists(exe)) {
+            String old = launcherMeta().get("version").getAsString();
+            Files.copy(exe, launcherDir().resolve("CitizenLauncher-" + (old.isEmpty() ? "ancien" : old) + ".exe"), StandardCopyOption.REPLACE_EXISTING);
+        }
+        Files.move(tmp, exe, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        long size = Files.size(exe);
+        JsonObject m = new JsonObject();
+        m.addProperty("version", version);
+        m.addProperty("notes", notes);
+        m.addProperty("mandatory", mandatory);
+        m.addProperty("size", size);
+        m.addProperty("sha256", sha256(exe, size, Files.getLastModifiedTime(exe).toMillis()));
+        saveLauncherMeta(m);
+        logLauncher("launcher " + version + " publié" + (mandatory ? " (obligatoire)" : ""));
+    }
+
+    public synchronized void setLauncherInfo(String notes, boolean mandatory) throws IOException {
+        JsonObject m = launcherMeta();
+        m.addProperty("notes", notes);
+        m.addProperty("mandatory", mandatory);
+        saveLauncherMeta(m);
+        logLauncher("infos du launcher modifiées" + (mandatory ? " (obligatoire)" : ""));
+    }
+
+    /** Télécharge la dernière Release GitHub du launcher et la publie. Renvoie la version. */
+    public String importLauncherFromGitHub(String repo, String notes, boolean mandatory) throws IOException {
+        java.net.http.HttpClient c = java.net.http.HttpClient.newBuilder().followRedirects(java.net.http.HttpClient.Redirect.ALWAYS)
+                .connectTimeout(java.time.Duration.ofSeconds(20)).build();
+        try {
+            var rel = c.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("https://api.github.com/repos/" + repo + "/releases/latest"))
+                    .header("User-Agent", "CitizenModsAdmin").build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+            if (rel.statusCode() != 200) throw new IOException("GitHub a répondu " + rel.statusCode());
+            JsonObject j = GSON.fromJson(rel.body(), JsonObject.class);
+            String version = j.get("tag_name").getAsString().replaceFirst("^v", "");
+            String url = null;
+            for (var a : j.getAsJsonArray("assets")) {
+                if (a.getAsJsonObject().get("name").getAsString().equals("CitizenLauncher.exe")) {
+                    url = a.getAsJsonObject().get("browser_download_url").getAsString();
+                }
+            }
+            if (url == null) throw new IOException("CitizenLauncher.exe absent de la Release " + version);
+            Files.createDirectories(launcherDir());
+            Path tmp = launcherDir().resolve("CitizenLauncher.exe.envoi");
+            var dl = c.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(url)).header("User-Agent", "CitizenModsAdmin").build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofFile(tmp));
+            if (dl.statusCode() != 200) throw new IOException("téléchargement refusé (" + dl.statusCode() + ")");
+            synchronized (this) {
+                publishLauncher(tmp, version, notes.isBlank() ? (j.has("name") ? j.get("name").getAsString() : "") : notes, mandatory);
+            }
+            return version;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrompu");
+        }
+    }
+
+    /** Informations publiques lues par le launcher au démarrage. */
+    public synchronized String launcherLatest() {
+        JsonObject m = launcherMeta();
+        JsonObject o = new JsonObject();
+        o.addProperty("version", m.get("version").getAsString());
+        o.addProperty("notes", m.has("notes") ? m.get("notes").getAsString() : "");
+        o.addProperty("mandatory", m.has("mandatory") && m.get("mandatory").getAsBoolean());
+        o.addProperty("size", m.has("size") ? m.get("size").getAsLong() : 0);
+        o.addProperty("sha256", m.has("sha256") ? m.get("sha256").getAsString() : "");
+        o.addProperty("url", Files.exists(launcherExe()) ? settings.publicUrl + "/launcher/CitizenLauncher.exe" : "");
+        return GSON.toJson(o);
+    }
+
+    private void logLauncher(String line) throws IOException {
+        Files.createDirectories(launcherDir());
+        Files.writeString(launcherDir().resolve("journal.log"), "[" + Instant.now() + "] " + line + "\n", StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+    }
+
+    public synchronized String launcherJournal() {
+        try {
+            List<String> lines = Files.readAllLines(launcherDir().resolve("journal.log"), StandardCharsets.UTF_8);
+            return String.join("\n", lines.subList(Math.max(0, lines.size() - 100), lines.size()));
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
     // ---------- Journal ----------
 
     private void log(String id, String line) throws IOException {

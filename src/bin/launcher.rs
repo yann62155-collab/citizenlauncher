@@ -3,7 +3,7 @@
 //! approuvé par Mojang : aucune application Azure n'est nécessaire.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use citizen::{config, install_ui, instance, prism, remote, status, sync, theme, Progress};
+use citizen::{config, install_ui, instance, prism, remote, selfupdate, status, sync, theme, Progress};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -51,6 +51,9 @@ struct Shared {
     server_status: HashMap<String, Option<status::ServerStatus>>,
     avatar_png: Option<Vec<u8>>,
     account: Option<(String, String)>,
+    launcher_update: Option<selfupdate::Update>,
+    self_updating: bool,
+    self_update_error: Option<String>,
 }
 
 struct App {
@@ -147,6 +150,10 @@ impl App {
                 let (cfg, online) = remote::load();
                 s.lock().unwrap().cfg = Some((cfg.clone(), online));
                 ctx.request_repaint();
+                if let Ok(Some(u)) = selfupdate::check(&cfg.launcher_update_url) {
+                    s.lock().unwrap().launcher_update = Some(u);
+                    ctx.request_repaint();
+                }
                 for srv in &cfg.servers {
                     let r = match sync::fetch_manifest(srv) {
                         Ok(m) => Remote { version: Some(m.version), error: None },
@@ -218,6 +225,9 @@ impl App {
         if self.busy().is_some() {
             return;
         }
+        if self.s.lock().unwrap().launcher_update.as_ref().map(|u| u.mandatory).unwrap_or(false) {
+            return; // mise à jour obligatoire du launcher d'abord
+        }
         let (s, p, c, srv, st) = (self.s.clone(), self.progress.clone(), ctx.clone(), server.clone(), self.settings_for(&server.id));
         {
             let mut g = s.lock().unwrap();
@@ -275,6 +285,86 @@ impl App {
         });
     }
 
+    fn start_self_update(&self, ctx: &egui::Context) {
+        let Some(u) = self.s.lock().unwrap().launcher_update.clone() else { return };
+        if self.busy().is_some() {
+            return;
+        }
+        let (s, p, c) = (self.s.clone(), self.progress.clone(), ctx.clone());
+        {
+            let mut g = s.lock().unwrap();
+            g.busy = Some("launcher".into());
+            g.self_updating = true;
+            g.self_update_error = None;
+        }
+        p.reset();
+        std::thread::spawn(move || {
+            // apply() relance le launcher et ne revient qu'en cas d'erreur.
+            let e = selfupdate::apply(&u, &p).err();
+            let mut g = s.lock().unwrap();
+            g.busy = None;
+            g.self_updating = false;
+            g.self_update_error = e.map(|e| format!("{e:#}"));
+            c.request_repaint();
+        });
+    }
+
+    /// Bandeau / fenêtre de mise à jour du launcher.
+    fn update_dialog(&mut self, ctx: &egui::Context) {
+        let (upd, updating, err) = {
+            let g = self.s.lock().unwrap();
+            (g.launcher_update.clone(), g.self_updating, g.self_update_error.clone())
+        };
+        let Some(u) = upd else { return };
+        if u.mandatory && !updating && err.is_none() && self.busy().is_none() {
+            self.start_self_update(ctx); // obligatoire : on lance tout de suite
+        }
+        let mut later = false;
+        egui::Window::new(RichText::new("Mise à jour du launcher").font(theme::ui_bold(18.0)))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size([440.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(RichText::new(format!("Version {} disponible", u.version)).font(theme::ui_bold(20.0)));
+                ui.label(RichText::new(format!("Tu as la version {}.", selfupdate::current_version())).color(DIM));
+                if !u.notes.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(&u.notes);
+                }
+                ui.add_space(8.0);
+                if updating {
+                    let st = self.progress.snapshot();
+                    ui.label(RichText::new(&st.step).color(LINK));
+                    ui.add(egui::ProgressBar::new(if st.total > 0 { st.done as f32 / st.total as f32 } else { 0.0 }).animate(true));
+                    ui.label(RichText::new("Le launcher va redémarrer tout seul.").color(DIM));
+                } else {
+                    if let Some(e) = &err {
+                        ui.label(RichText::new(format!("⚠ {e}")).color(theme::ERR));
+                    }
+                    ui.horizontal(|ui| {
+                        let b = egui::Button::new(RichText::new("⟳ Mettre à jour maintenant").font(theme::ui_bold(16.0)).color(TEXT))
+                            .fill(Color32::from_rgb(88, 66, 214))
+                            .min_size(Vec2::new(220.0, 38.0));
+                        if ui.add_enabled(self.busy().is_none(), b).clicked() {
+                            self.start_self_update(ctx);
+                        }
+                        if !u.mandatory && ui.button("Plus tard").clicked() {
+                            later = true;
+                        }
+                    });
+                    if u.mandatory {
+                        ui.label(RichText::new("Cette mise à jour est obligatoire pour jouer.").color(Color32::from_rgb(230, 180, 70)));
+                    }
+                }
+            });
+        if later {
+            let mut g = self.s.lock().unwrap();
+            g.launcher_update = None;
+            g.self_update_error = None;
+        }
+    }
+
     fn install_status(&self, srv: &remote::ServerDef) -> (Color32, String) {
         let installed = instance::installed_version(srv);
         let remote_v = self.s.lock().unwrap().remote.get(&srv.id).and_then(|r| r.version.clone());
@@ -329,7 +419,8 @@ impl App {
         // État en bas
         let busy = self.busy();
         let any_update = self.cfg.servers.iter().any(|s| self.install_status(s).1.starts_with("Mise à jour"));
-        let outdated = remote::launcher_outdated(&self.cfg);
+        let pending = self.s.lock().unwrap().launcher_update.clone();
+        let outdated = pending.is_some() || remote::launcher_outdated(&self.cfg);
         let card = Rect::from_min_max(Pos2::new(rect.left() + 14.0, rect.bottom() - 98.0), Pos2::new(rect.right() - 14.0, rect.bottom() - 18.0));
         p.rect_filled(card, CornerRadius::same(8), CARD);
         p.rect_stroke(card, CornerRadius::same(8), Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
@@ -353,8 +444,13 @@ impl App {
             theme::ui_font(13.0),
             DIM,
         );
-        if outdated && ui.interact(card, ui.id().with("maj-launcher"), Sense::click()).clicked() {
-            let _ = open::that("https://github.com/yann62155-collab/citizenlauncher/releases/latest/download/CitizenLauncher-Setup.exe");
+        if outdated && ui.interact(card, ui.id().with("maj-launcher"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if pending.is_some() {
+                let ctx = ui.ctx().clone();
+                self.start_self_update(&ctx);
+            } else {
+                let _ = open::that("https://github.com/yann62155-collab/citizenlauncher/releases/latest/download/CitizenLauncher-Setup.exe");
+            }
         }
     }
 
@@ -919,10 +1015,12 @@ impl eframe::App for App {
             }
         });
         self.dialogs(ctx);
+        self.update_dialog(ctx);
     }
 }
 
 fn main() -> eframe::Result<()> {
+    selfupdate::cleanup();
     let mut vp = egui::ViewportBuilder::default()
         .with_title("Citizen Launcher")
         .with_inner_size([1360.0, 860.0])

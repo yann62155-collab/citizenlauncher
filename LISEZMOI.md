@@ -37,3 +37,12 @@ Pour CITIZEN, les mods du dossier `mods` du serveur (Citizen Updater, port 30022
 GitHub Actions (gratuit, dépôt public) : test du panneau, tests du launcher, test réel sous Windows (Java, NeoForge, Prism, deux instances), installateur NSIS, Release.
 
 Polices : Inter, Cinzel, EB Garamond, Black Ops One (SIL OFL, `assets/fonts`). Illustrations : `outils/fond.py`, `outils/apocalypse.py`.
+
+## Mettre à jour le launcher des joueurs
+
+Dans le panneau (onglet **⟳ LAUNCHER**) :
+- **Publier la dernière version GitHub** : récupère `CitizenLauncher.exe` de la dernière Release (chaque Release a le numéro `3.0.N`).
+- ou **envoyer un CitizenLauncher.exe** avec son numéro de version.
+- Coche **Obligatoire** pour que les joueurs ne puissent pas jouer sans mettre à jour.
+
+Au démarrage, le launcher lit `http://mc312.boxtoplay.com:30110/launcher/latest.json`, télécharge la nouvelle version (vérifiée par SHA-256), remplace son exe et redémarre. Les jeux et mods des joueurs ne sont pas touchés. Les versions précédentes restent sur le serveur dans `citizen-launcher/_launcher/`.

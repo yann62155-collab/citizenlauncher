@@ -2,6 +2,7 @@
   "_aide": "Configuration distante du Citizen Launcher. Modifie ce fichier sur GitHub : les joueurs voient les changements au prochain démarrage. Les mods se publient sur le panneau http://mc312.boxtoplay.com:30110 (mod citizenmodsadmin).",
   "launcher_version_min": "3.0.0",
   "annonce": "",
+  "launcher_update_url": "http://mc312.boxtoplay.com:30110/launcher/latest.json",
   "servers": [
     {
       "id": "citizen",

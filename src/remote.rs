@@ -60,6 +60,9 @@ pub struct RemoteConfig {
     pub launcher_version_min: String,
     #[serde(default)]
     pub annonce: String,
+    /// Adresse du fichier de mise à jour du launcher (panneau web). Vide = adresse par défaut.
+    #[serde(default)]
+    pub launcher_update_url: String,
     pub servers: Vec<ServerDef>,
     #[serde(default)]
     pub news: Vec<News>,

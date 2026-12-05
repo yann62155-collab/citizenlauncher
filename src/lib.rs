@@ -14,6 +14,7 @@ pub mod prism;
 pub mod remote;
 pub mod sync;
 pub mod instance;
+pub mod selfupdate;
 
 use std::sync::{Arc, Mutex};
 
