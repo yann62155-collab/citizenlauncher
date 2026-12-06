@@ -42,8 +42,12 @@ fn find_bin(home: &Path, gui: bool) -> Option<PathBuf> {
     None
 }
 
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Renvoie le chemin de java (javaw sous Windows si `gui`), en l'installant si besoin.
 pub fn ensure_java(progress: &Progress, gui: bool) -> Result<PathBuf> {
+    // Une seule installation à la fois (plusieurs tâches peuvent demander Java en même temps).
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let home = java_home();
     if let Some(b) = find_bin(&home, gui) {
         return Ok(b);
@@ -58,22 +62,26 @@ pub fn ensure_java(progress: &Progress, gui: bool) -> Result<PathBuf> {
     let _ = std::fs::remove_file(&archive);
     net::download(&net::client(), &url, &archive, None).context("téléchargement de Java")?;
     progress.step("Installation de Java…");
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir_all(&home)?;
+    // Extraction dans un dossier temporaire, puis renommage : jamais de Java à moitié installé.
+    let tmp = home.with_extension("installation");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
     if os == "windows" {
         let f = std::fs::File::open(&archive)?;
-        zip::ZipArchive::new(f)?.extract(&home)?;
+        zip::ZipArchive::new(f)?.extract(&tmp)?;
     } else {
         let status = std::process::Command::new("tar")
             .arg("xzf")
             .arg(&archive)
             .arg("-C")
-            .arg(&home)
+            .arg(&tmp)
             .status()?;
         if !status.success() {
             bail!("extraction de Java impossible");
         }
     }
     let _ = std::fs::remove_file(&archive);
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::rename(&tmp, &home).context("installation de Java")?;
     find_bin(&home, gui).context("Java est installé mais introuvable")
 }

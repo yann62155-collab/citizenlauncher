@@ -66,7 +66,7 @@ jobs:
         run: cargo test --release
 
       - name: Test complet (Java, NeoForge 21.1.215, Prism, modpacks)
-        run: cargo test --release -- --ignored --nocapture
+        run: cargo test --release -- --ignored --nocapture --test-threads=1
 
       - name: Compilation
         run: cargo build --release
