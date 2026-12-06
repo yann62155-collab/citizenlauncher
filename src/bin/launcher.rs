@@ -467,9 +467,9 @@ impl App {
         let (icon, col, title) = if busy.is_some() {
             ("⟳", LINK, "Mise à jour en cours")
         } else if outdated {
-            ("!", Color32::from_rgb(230, 180, 70), "Nouveau launcher dispo")
+            ("!", Color32::from_rgb(230, 180, 70), "Mettre à jour le launcher")
         } else if any_update {
-            ("↓", Color32::from_rgb(230, 180, 70), "Mise à jour disponible")
+            ("↓", Color32::from_rgb(230, 180, 70), "Mods à mettre à jour")
         } else {
             ("✔", GREEN, "Tout est à jour")
         };
