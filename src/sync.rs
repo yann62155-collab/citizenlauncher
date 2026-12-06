@@ -484,6 +484,12 @@ pub fn fetch_manifest(server: &remote::ServerDef) -> Result<Manifest> {
                 if p[2].to_lowercase().starts_with("citizenupdater") {
                     continue;
                 }
+                // Le panneau est prioritaire : si un mod du même nom (autre version) y est publié,
+                // on n'ajoute pas celui du dossier mods du serveur (sinon deux versions du même mod).
+                let stem = mod_stem(p[2]);
+                if !stem.is_empty() && m.files.iter().any(|f| f.path.starts_with("mods/") && mod_stem(&f.path[5..]) == stem && f.path != format!("mods/{}", p[2])) {
+                    continue;
+                }
                 let path = format!("mods/{}", p[2]);
                 m.files.retain(|f| f.path != path);
                 m.files.push(FileEntry {
@@ -501,6 +507,37 @@ pub fn fetch_manifest(server: &remote::ServerDef) -> Result<Manifest> {
         }
     }
     Ok(m)
+}
+
+/// Nom d'un mod sans sa version : « citizenadmin-0.3.2.jar » -> « citizenadmin »,
+/// « FarmersDelight-1.21.1-1.2.9.jar » -> « farmersdelight ».
+pub fn mod_stem(file: &str) -> String {
+    let base = file.trim_end_matches(".jar").to_lowercase();
+    let b = base.as_bytes();
+    let mut end = base.len();
+    for i in 1..b.len() {
+        if matches!(b[i - 1], b'-' | b'_' | b' ' | b'+') && (b[i].is_ascii_digit() || (b[i] == b'v' && b.get(i + 1).map(|c| c.is_ascii_digit()).unwrap_or(false))) {
+            end = i - 1;
+            break;
+        }
+    }
+    base[..end].trim_end_matches(['-', '_', ' ']).to_string()
+}
+
+/// Fichiers du manifeste qui sont deux versions du même mod (à retirer d'un côté).
+pub fn duplicate_mods(m: &Manifest) -> Vec<(String, String)> {
+    let mut seen: std::collections::HashMap<String, String> = Default::default();
+    let mut out = vec![];
+    for f in m.files.iter().filter(|f| f.path.starts_with("mods/")) {
+        let st = mod_stem(&f.path[5..]);
+        if st.is_empty() {
+            continue;
+        }
+        if let Some(prev) = seen.insert(st, f.path.clone()) {
+            out.push((prev, f.path.clone()));
+        }
+    }
+    out
 }
 
 fn urlencode(s: &str) -> String {
@@ -522,5 +559,12 @@ mod tests {
         assert!(safe_join(g, "/etc/passwd").is_err());
         assert!(safe_join(g, "mods/a.jar").is_ok());
         assert_eq!(urlencode("a b+é.jar"), "a%20b%2B%C3%A9.jar");
+        assert_eq!(mod_stem("citizenadmin-0.3.2.jar"), "citizenadmin");
+        assert_eq!(mod_stem("FarmersDelight-1.21.1-1.2.9.jar"), "farmersdelight");
+        assert_eq!(mod_stem("EternalNether-v21.1.3-1.21.1-NeoForge.jar"), "eternalnether");
+        assert_eq!(mod_stem("Luminous Nether V1.3.4 - NeoForge 1.21.1.jar"), "luminous nether");
+        assert_eq!(mod_stem("croptopia_1.21.1_NEO-FORGE-4.2.1.jar"), "croptopia");
+        assert_eq!(mod_stem("citizenmap.jar"), "citizenmap");
+        assert_eq!(mod_stem("worldedit-mod-7.3.8 (1).jar"), "worldedit-mod");
     }
 }
