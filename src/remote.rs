@@ -52,6 +52,9 @@ pub struct News {
     pub text: String,
     #[serde(default)]
     pub date: String,
+    /// info, evenement, maintenance, maj
+    #[serde(default, rename = "type")]
+    pub kind: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -63,6 +66,11 @@ pub struct RemoteConfig {
     /// Adresse du fichier de mise à jour du launcher (panneau web). Vide = adresse par défaut.
     #[serde(default)]
     pub launcher_update_url: String,
+    /// Adresse des actualités publiées depuis le panneau web. Vide = adresse par défaut.
+    #[serde(default)]
+    pub news_url: String,
+    #[serde(default)]
+    pub annonce_type: String,
     pub servers: Vec<ServerDef>,
     #[serde(default)]
     pub news: Vec<News>,
@@ -94,6 +102,24 @@ pub fn load() -> (RemoteConfig, bool) {
         }
     }
     (serde_json::from_str(EMBEDDED).expect("configuration intégrée valide"), false)
+}
+
+pub const DEFAULT_NEWS_URL: &str = "http://mc312.boxtoplay.com:30110/launcher/news.json";
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct PanelNews {
+    #[serde(default)]
+    pub annonce: String,
+    #[serde(default)]
+    pub annonce_type: String,
+    #[serde(default)]
+    pub news: Vec<News>,
+}
+
+/// Actualités et bandeau publiés depuis le panneau web (onglet Actualités).
+pub fn fetch_panel_news(cfg: &RemoteConfig) -> Result<PanelNews> {
+    let url = if cfg.news_url.is_empty() { DEFAULT_NEWS_URL } else { &cfg.news_url };
+    Ok(serde_json::from_str(&fetch_text(url)?)?)
 }
 
 pub fn fetch_text(url: &str) -> Result<String> {

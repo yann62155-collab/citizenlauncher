@@ -50,6 +50,26 @@ public class Harness {
         check(del.statusCode() == 200, "retrait");
         var m3 = c.send(HttpRequest.newBuilder(URI.create(base + "/manifest/thelastday.json")).build(), HttpResponse.BodyHandlers.ofString());
         check(!m3.body().contains("Mon Mod") && m3.body().contains("\"version\": \"1.2\""), "retiré du manifeste, nouvelle version");
+        // Actualités
+        var n0 = c.send(HttpRequest.newBuilder(URI.create(base + "/launcher/news.json")).build(), HttpResponse.BodyHandlers.ofString());
+        check(n0.statusCode() == 200 && n0.body().contains("\"news\": []"), "aucune actualité au départ");
+        var add = c.send(HttpRequest.newBuilder(URI.create(base + "/api/news/add")).header("X-Token", token)
+                .POST(HttpRequest.BodyPublishers.ofString("{\"server\":\"citizen\",\"type\":\"evenement\",\"title\":\"L'Éveil du Dragon\",\"text\":\"Ce week-end !\"}")).build(), HttpResponse.BodyHandlers.ofString());
+        check(add.statusCode() == 200, "publication d'une actualité : " + add.body());
+        var ann = c.send(HttpRequest.newBuilder(URI.create(base + "/api/news/annonce")).header("X-Token", token)
+                .POST(HttpRequest.BodyPublishers.ofString("{\"text\":\"Maintenance à 21 h\",\"type\":\"maintenance\"}")).build(), HttpResponse.BodyHandlers.ofString());
+        check(ann.statusCode() == 200, "bandeau d'annonce");
+        var n1 = c.send(HttpRequest.newBuilder(URI.create(base + "/launcher/news.json")).build(), HttpResponse.BodyHandlers.ofString());
+        check(n1.body().contains("L'Éveil du Dragon") && n1.body().contains("Maintenance à 21 h"), "news.json public : " + n1.body());
+        var noTitle = c.send(HttpRequest.newBuilder(URI.create(base + "/api/news/add")).header("X-Token", token)
+                .POST(HttpRequest.BodyPublishers.ofString("{\"title\":\"\"}")).build(), HttpResponse.BodyHandlers.ofString());
+        check(noTitle.statusCode() == 400, "titre vide refusé");
+        String nid = n1.body().replaceAll("(?s).*\"id\": \"([0-9a-z]+)\".*", "$1");
+        var dn = c.send(HttpRequest.newBuilder(URI.create(base + "/api/news/delete?id=" + nid)).header("X-Token", token)
+                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        var n2 = c.send(HttpRequest.newBuilder(URI.create(base + "/launcher/news.json")).build(), HttpResponse.BodyHandlers.ofString());
+        check(dn.statusCode() == 200 && !n2.body().contains("Dragon"), "actualité retirée");
+
         // Mise à jour du launcher
         var none = c.send(HttpRequest.newBuilder(URI.create(base + "/launcher/latest.json")).build(), HttpResponse.BodyHandlers.ofString());
         check(none.statusCode() == 200 && none.body().contains("\"url\": \"\""), "aucun launcher publié au départ");

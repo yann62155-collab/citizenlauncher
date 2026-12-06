@@ -46,3 +46,7 @@ Dans le panneau (onglet **⟳ LAUNCHER**) :
 - Coche **Obligatoire** pour que les joueurs ne puissent pas jouer sans mettre à jour.
 
 Au démarrage, le launcher lit `http://mc312.boxtoplay.com:30110/launcher/latest.json`, télécharge la nouvelle version (vérifiée par SHA-256), remplace son exe et redémarre. Les jeux et mods des joueurs ne sont pas touchés. Les versions précédentes restent sur le serveur dans `citizen-launcher/_launcher/`.
+
+## Actualités et annonces
+
+Dans le panneau (onglet **📰 ACTUALITÉS**) : publie une actualité (serveur, type Info / Événement / Maintenance / Mise à jour, titre, texte) ou un **bandeau d'annonce** affiché en haut du launcher. Les launchers ouverts les reçoivent en moins d'une minute (lecture de `/launcher/news.json` toutes les 30 secondes).

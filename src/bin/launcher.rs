@@ -52,6 +52,7 @@ struct Shared {
     avatar_png: Option<Vec<u8>>,
     account: Option<(String, String)>,
     launcher_update: Option<selfupdate::Update>,
+    panel_news: Option<remote::PanelNews>,
     self_updating: bool,
     self_update_error: Option<String>,
 }
@@ -60,6 +61,10 @@ struct App {
     s: Arc<Mutex<Shared>>,
     progress: Progress,
     cfg: remote::RemoteConfig,
+    /// Actualités du fichier de configuration (GitHub), complétées par celles du panneau.
+    base_news: Vec<remote::News>,
+    base_annonce: (String, String),
+    panel: Option<remote::PanelNews>,
     online: bool,
     page: Page,
     settings: BTreeMap<String, instance::Settings>,
@@ -150,6 +155,17 @@ impl App {
                 let (cfg, online) = remote::load();
                 s.lock().unwrap().cfg = Some((cfg.clone(), online));
                 ctx.request_repaint();
+                // Actualités du panneau : tout de suite, puis toutes les 30 secondes.
+                {
+                    let (s, ctx, cfg) = (s.clone(), ctx.clone(), cfg.clone());
+                    std::thread::spawn(move || loop {
+                        if let Ok(n) = remote::fetch_panel_news(&cfg) {
+                            s.lock().unwrap().panel_news = Some(n);
+                            ctx.request_repaint();
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(30));
+                    });
+                }
                 if let Ok(Some(u)) = selfupdate::check(&cfg.launcher_update_url) {
                     s.lock().unwrap().launcher_update = Some(u);
                     ctx.request_repaint();
@@ -193,6 +209,9 @@ impl App {
         Self {
             s,
             progress: Progress::new(),
+            base_news: embedded.news.clone(),
+            base_annonce: (embedded.annonce.clone(), embedded.annonce_type.clone()),
+            panel: None,
             cfg: embedded,
             online: false,
             page: match std::env::args().find_map(|a| a.strip_prefix("--page=").map(String::from)).as_deref() {
@@ -211,6 +230,23 @@ impl App {
             avatar: None,
             logo: theme::texture(&cc.egui_ctx, "logo", include_bytes!("../../assets/icon.png")),
         }
+    }
+
+    /// Actualités du panneau d'abord (les plus récentes), puis celles de la configuration.
+    fn merge_news(&mut self) {
+        let mut news = vec![];
+        let (mut annonce, mut kind) = self.base_annonce.clone();
+        if let Some(p) = &self.panel {
+            news.extend(p.news.iter().cloned());
+            if !p.annonce.trim().is_empty() {
+                annonce = p.annonce.clone();
+                kind = p.annonce_type.clone();
+            }
+        }
+        news.extend(self.base_news.iter().cloned());
+        self.cfg.news = news;
+        self.cfg.annonce = annonce;
+        self.cfg.annonce_type = kind;
     }
 
     fn settings_for(&self, id: &str) -> instance::Settings {
@@ -630,14 +666,46 @@ impl App {
         p.rect_filled(tag_r, CornerRadius::same(4), tcol);
         p.text(tag_r.center(), Align2::CENTER_CENTER, &tag, theme::ui_bold(12.0), TEXT);
         p.text(Pos2::new(rect.right() - 14.0, rect.top() + 25.0), Align2::RIGHT_CENTER, ago(&n.date), theme::ui_font(13.0), DIM);
+        if let Some((label, col)) = kind_label(&n.kind) {
+            let kr = Rect::from_min_size(Pos2::new(tag_r.right() + 8.0, tag_r.top()), Vec2::new(14.0 + label.chars().count() as f32 * 8.2, 22.0));
+            p.rect_stroke(kr, CornerRadius::same(4), Stroke::new(1.0_f32, col), egui::StrokeKind::Inside);
+            p.text(kr.center(), Align2::CENTER_CENTER, label, theme::ui_bold(12.0), col);
+        }
         p.text(Pos2::new(tx, rect.top() + 54.0), Align2::LEFT_CENTER, &n.title, theme::ui_bold(17.0), TEXT);
         let lay = ui.fonts(|f| f.layout(n.text.clone(), theme::ui_font(14.0), DIM, rect.right() - tx - 14.0));
         p.galley(Pos2::new(tx, rect.top() + 68.0), lay, DIM);
     }
 
+    /// Bandeau d'annonce publié depuis le panneau (maintenance, événement…).
+    fn annonce_banner(&self, ui: &mut egui::Ui, rect: Rect) {
+        let text = self.cfg.annonce.trim();
+        if text.is_empty() {
+            return;
+        }
+        let (label, col) = kind_label(&self.cfg.annonce_type).unwrap_or(("ANNONCE", LINK));
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, CornerRadius::same(8), Color32::from_rgba_unmultiplied(14, 16, 22, 235));
+        p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.5_f32, col), egui::StrokeKind::Inside);
+        let pulse = (ui.input(|i| i.time) as f32 * 2.0).sin() * 0.5 + 0.5;
+        p.circle_filled(Pos2::new(rect.left() + 18.0, rect.center().y), 5.0 + pulse * 2.0, col);
+        let lr = p.text(Pos2::new(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, label, theme::ui_bold(13.0), col);
+        let max_w = rect.right() - lr.right() - 24.0;
+        let galley = ui.fonts(|f| f.layout(text.to_string(), theme::ui_font(15.0), TEXT, f32::INFINITY));
+        let shown = if galley.size().x > max_w {
+            let n = ((max_w / galley.size().x) * text.chars().count() as f32) as usize;
+            text.chars().take(n.saturating_sub(1)).collect::<String>() + "…"
+        } else {
+            text.to_string()
+        };
+        p.text(Pos2::new(lr.right() + 12.0, rect.center().y), Align2::LEFT_CENTER, shown, theme::ui_font(15.0), TEXT);
+        ui.interact(rect, ui.id().with("annonce"), Sense::hover()).on_hover_text(text);
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+
     fn home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, area: Rect) {
         let header = Rect::from_min_size(area.min, Vec2::new(area.width(), 210.0));
         self.header(ui, header, "CHOISIS TON UNIVERS", "Deux serveurs, deux expériences uniques sur Minecraft");
+        self.annonce_banner(ui, Rect::from_min_size(Pos2::new(area.left() + 24.0, header.top() + 14.0), Vec2::new(area.width() - 24.0 * 2.0 - 320.0, 40.0)));
         let servers = self.cfg.servers.clone();
         let pad = 24.0;
         let cards_top = header.bottom() - 6.0;
@@ -791,8 +859,10 @@ impl App {
     fn news_page(&mut self, ui: &mut egui::Ui, area: Rect) {
         let mut b = self.page_frame(ui, area, "ACTUALITÉS", "Annonces, événements et maintenances des deux serveurs");
         let news = self.cfg.news.clone();
-        if !self.cfg.annonce.is_empty() {
-            b.label(RichText::new(format!("📢 {}", self.cfg.annonce)).font(theme::ui_bold(16.0)).color(Color32::from_rgb(230, 180, 70)));
+        if !self.cfg.annonce.trim().is_empty() {
+            let (r, _) = b.allocate_exact_size(Vec2::new(b.available_width(), 42.0), Sense::hover());
+            self.annonce_banner(&mut b, r);
+            b.add_space(6.0);
         }
         egui::ScrollArea::vertical().show(&mut b, |ui| {
             for n in &news {
@@ -976,6 +1046,15 @@ impl App {
     }
 }
 
+fn kind_label(kind: &str) -> Option<(&'static str, Color32)> {
+    match kind {
+        "evenement" => Some(("ÉVÉNEMENT", Color32::from_rgb(230, 180, 70))),
+        "maintenance" => Some(("MAINTENANCE", Color32::from_rgb(235, 115, 100))),
+        "maj" => Some(("MISE À JOUR", Color32::from_rgb(110, 160, 255))),
+        _ => None,
+    }
+}
+
 fn short(v: &str) -> String {
     v.split('+').next().unwrap_or(v).to_string()
 }
@@ -988,15 +1067,23 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Mises à jour venues des fils d'arrière-plan
-        {
+        let (new_cfg, new_news, new_avatar) = {
             let mut g = self.s.lock().unwrap();
-            if let Some((cfg, online)) = g.cfg.take() {
-                self.cfg = cfg;
-                self.online = online;
-            }
-            if let Some(png) = g.avatar_png.take() {
-                self.avatar = theme::texture(ctx, "avatar", &png);
-            }
+            (g.cfg.take(), g.panel_news.take(), g.avatar_png.take())
+        };
+        if let Some((cfg, online)) = new_cfg {
+            self.base_news = cfg.news.clone();
+            self.base_annonce = (cfg.annonce.clone(), cfg.annonce_type.clone());
+            self.cfg = cfg;
+            self.online = online;
+            self.merge_news();
+        }
+        if let Some(n) = new_news {
+            self.panel = Some(n);
+            self.merge_news();
+        }
+        if let Some(png) = new_avatar {
+            self.avatar = theme::texture(ctx, "avatar", &png);
         }
         if self.busy().is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));

@@ -94,14 +94,14 @@ function logout() { token = ""; localStorage.removeItem("cma_token"); showLogin(
 function load() {
   return api("/api/state").then(j => {
     state = j;
-    if (current !== "_launcher" && !state.servers.find(s => s.id === current)) current = state.servers[0]?.id || "";
+    if (current !== "_launcher" && current !== "_news" && !state.servers.find(s => s.id === current)) current = state.servers[0]?.id || "";
     document.getElementById("login").style.display = "none";
     document.getElementById("app").style.display = "";
     document.getElementById("logout").style.display = "";
     render();
   }).catch(() => {});
 }
-function theme(id) { return id === "citizen" ? ["var(--citizen)", "var(--citizen2)"] : id === "_launcher" ? ["#2f6fd6", "#4a86ea"] : ["var(--tld)", "var(--tld2)"]; }
+function theme(id) { return id === "citizen" ? ["var(--citizen)", "var(--citizen2)"] : id === "_launcher" ? ["#2f6fd6", "#4a86ea"] : id === "_news" ? ["#c0841a", "#dc9c2c"] : ["var(--tld)", "var(--tld2)"]; }
 function size(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " Mo" : (n / 1024).toFixed(0) + " Ko"; }
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
@@ -109,10 +109,11 @@ function render() {
   const [a, a2] = theme(current);
   document.body.style.setProperty("--accent", a); document.body.style.setProperty("--accent2", a2);
   localStorage.setItem("cma_server", current);
-  const tabs = state.servers.map(s => ({ id: s.id, name: s.name })).concat([{ id: "_launcher", name: "⟳ LAUNCHER" }]);
+  const tabs = state.servers.map(s => ({ id: s.id, name: s.name })).concat([{ id: "_news", name: "📰 ACTUALITÉS" }, { id: "_launcher", name: "⟳ LAUNCHER" }]);
   document.getElementById("tabs").innerHTML = tabs.map(s =>
-    `<div class="tab ${s.id === current ? "active" : ""}" style="${s.id === current ? `background:${theme(s.id)[0]};border-color:${theme(s.id)[0]}` : ""}${s.id === "_launcher" ? ";margin-left:auto" : ""}" onclick="current='${s.id}';filter='all';render()">${esc(s.name)}</div>`).join("");
+    `<div class="tab ${s.id === current ? "active" : ""}" style="${s.id === current ? `background:${theme(s.id)[0]};border-color:${theme(s.id)[0]}` : ""}${s.id === "_news" ? ";margin-left:auto" : ""}" onclick="current='${s.id}';filter='all';render()">${esc(s.name)}</div>`).join("");
   if (current === "_launcher") { renderLauncher(); return; }
+  if (current === "_news") { renderNews(); return; }
   const srv = state.servers.find(s => s.id === current);
   const files = srv.files.filter(f => filter === "all" || f.dir === filter);
   const counts = Object.keys(DIRS).map(d => `<button class="${filter === d ? "on" : ""}" onclick="filter='${d}';render()">${DIRS[d]} (${srv.files.filter(f => f.dir === d).length})</button>`).join("");
@@ -195,6 +196,70 @@ function saveVersions() {
   api(`/api/versions?server=${current}`, { method: "POST", body: JSON.stringify(body) }).then(load).then(() => setMsg("Versions enregistrées.", true)).catch(e => setMsg(e.message, false));
 }
 function bump() { api(`/api/bump?server=${current}`, { method: "POST" }).then(load).then(() => setMsg("Nouvelle version publiée.", true)).catch(e => setMsg(e.message, false)); }
+
+// ---------- Actualités du launcher ----------
+const TYPES = { info: "Info", evenement: "Événement", maintenance: "Maintenance", maj: "Mise à jour" };
+function serverName(id) { return id === "all" ? "Tous les serveurs" : (state.servers.find(s => s.id === id) || { name: id }).name; }
+function renderNews() {
+  const panel = document.getElementById("panel");
+  panel.innerHTML = `<p style="color:var(--dim)">Chargement…</p>`;
+  api("/api/news").then(j => {
+    const d = j.data, list = d.news || [];
+    const servOpts = `<option value="all">Tous les serveurs</option>` + state.servers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+    const typeOpts = Object.keys(TYPES).map(t => `<option value="${t}">${TYPES[t]}</option>`).join("");
+    panel.innerHTML = `
+      <div class="row" style="justify-content:space-between">
+        <div><h2 style="margin:0">Actualités du launcher</h2>
+          <div class="sub" style="color:var(--dim)">Publiées ici, elles apparaissent toutes seules dans le launcher des joueurs (en moins d'une minute).</div></div>
+        <div class="mono">Lu par les launchers : ${esc(j.public)}</div>
+      </div>
+      <div class="grid" style="margin-top:16px">
+        <div class="box">
+          <h3>Nouvelle actualité</h3>
+          <div class="row"><label>Serveur</label><select id="n-server">${servOpts}</select>
+            <label>Type</label><select id="n-type">${typeOpts}</select></div>
+          <input id="n-title" placeholder="Titre (ex. Nouvel événement : l'Éveil du Dragon)" maxlength="120" style="width:100%;margin-top:10px">
+          <textarea id="n-text" placeholder="Texte (ex. Participez à un événement unique ce week-end !)" maxlength="1000" rows="4"
+            style="width:100%;margin-top:10px;background:#0b0d12;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:9px 11px;font:inherit;resize:vertical"></textarea>
+          <div style="margin-top:12px"><button class="primary" onclick="addNews()">📰 Publier sur les launchers</button></div>
+        </div>
+        <div class="box">
+          <h3>Bandeau d'annonce</h3>
+          <p style="color:var(--dim);margin-top:0">Affiché en haut du launcher pour tout le monde (maintenance, ouverture…). Laisse vide pour l'enlever.</p>
+          <div class="row"><label>Type</label><select id="a-type">${typeOpts}</select></div>
+          <input id="a-text" value="${esc(d.annonce || "")}" maxlength="300" placeholder="ex. Maintenance ce soir de 21 h à 22 h" style="width:100%;margin-top:10px">
+          <div class="row" style="margin-top:12px"><button class="primary" onclick="saveAnnonce()">Publier le bandeau</button>
+            <button onclick="document.getElementById('a-text').value='';saveAnnonce()">Retirer le bandeau</button></div>
+        </div>
+      </div>
+      <div id="msg" class="msg"></div>
+      <div class="box" style="margin-top:18px">
+        <h3>Actualités publiées (${list.length})</h3>
+        ${list.length ? `<table><tr><th>Date</th><th>Serveur</th><th>Type</th><th>Titre</th><th></th></tr>
+          ${list.map(n => `<tr><td>${esc(n.date)}</td><td><span class="pill">${esc(serverName(n.server))}</span></td><td>${TYPES[n.type] || n.type}</td>
+            <td><b>${esc(n.title)}</b><div style="color:var(--dim);font-size:13px">${esc(n.text)}</div></td>
+            <td style="text-align:right"><button class="danger" onclick="delNews('${esc(n.id)}')">Retirer</button></td></tr>`).join("")}</table>`
+          : `<p style="color:var(--dim)">Aucune actualité publiée depuis le panneau.</p>`}
+      </div>`;
+    document.getElementById("a-type").value = d.annonce_type || "info";
+  }).catch(e => panel.innerHTML = `<p class="err">${esc(e.message)}</p>`);
+}
+function addNews() {
+  const body = { server: document.getElementById("n-server").value, type: document.getElementById("n-type").value,
+                 title: document.getElementById("n-title").value, text: document.getElementById("n-text").value };
+  if (!body.title.trim()) { setMsg("Le titre est obligatoire.", false); return; }
+  api("/api/news/add", { method: "POST", body: JSON.stringify(body) })
+    .then(() => { renderNews(); setTimeout(() => setMsg("Actualité publiée sur les launchers.", true), 300); }).catch(e => setMsg(e.message, false));
+}
+function delNews(id) {
+  if (!confirm("Retirer cette actualité des launchers ?")) return;
+  api(`/api/news/delete?id=${encodeURIComponent(id)}`, { method: "POST" }).then(() => { renderNews(); setTimeout(() => setMsg("Actualité retirée.", true), 300); }).catch(e => setMsg(e.message, false));
+}
+function saveAnnonce() {
+  const body = { text: document.getElementById("a-text").value, type: document.getElementById("a-type").value };
+  api("/api/news/annonce", { method: "POST", body: JSON.stringify(body) })
+    .then(() => { renderNews(); setTimeout(() => setMsg(body.text.trim() ? "Bandeau publié." : "Bandeau retiré.", true), 300); }).catch(e => setMsg(e.message, false));
+}
 
 // ---------- Mise à jour du launcher ----------
 function renderLauncher() {

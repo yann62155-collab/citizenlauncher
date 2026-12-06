@@ -122,6 +122,8 @@ public final class PanelServer {
                 String id = r.path().substring(10, r.path().length() - 5);
                 if (!store.hasServer(id)) { send(out, 404, "text/plain", "serveur inconnu"); return; }
                 send(out, 200, "application/json; charset=utf-8", store.manifest(id));
+            } else if (r.method().equals("GET") && r.path().equals("/launcher/news.json")) {
+                send(out, 200, "application/json; charset=utf-8", store.newsPublic());
             } else if (r.method().equals("GET") && r.path().equals("/launcher/latest.json")) {
                 send(out, 200, "application/json; charset=utf-8", store.launcherLatest());
             } else if ((r.method().equals("GET") || r.method().equals("HEAD")) && r.path().equals("/launcher/CitizenLauncher.exe")) {
@@ -220,6 +222,37 @@ public final class PanelServer {
             }
             case "/api/bump" -> {
                 store.bump(id, "mise à jour forcée par l'admin");
+                json(out, 200, ok());
+            }
+            case "/api/news" -> {
+                JsonObject o = ok();
+                o.add("data", store.news());
+                o.addProperty("public", settings.publicUrl + "/launcher/news.json");
+                json(out, 200, o);
+            }
+            case "/api/news/add" -> {
+                JsonObject b = GSON.fromJson(readBody(r, 16384), JsonObject.class);
+                String title = b.has("title") ? b.get("title").getAsString().trim() : "";
+                String text = b.has("text") ? b.get("text").getAsString().trim() : "";
+                String server = b.has("server") ? b.get("server").getAsString() : "all";
+                String type = b.has("type") ? b.get("type").getAsString() : "info";
+                if (title.isEmpty() || title.length() > 120) { json(out, 400, err("titre obligatoire (120 caractères max)")); return; }
+                if (text.length() > 1000) { json(out, 400, err("texte trop long (1000 caractères max)")); return; }
+                if (!type.matches("info|evenement|maintenance|maj")) type = "info";
+                store.addNews(server, type, title, text);
+                json(out, 200, ok());
+            }
+            case "/api/news/delete" -> {
+                store.deleteNews(r.query().getOrDefault("id", ""));
+                json(out, 200, ok());
+            }
+            case "/api/news/annonce" -> {
+                JsonObject b = GSON.fromJson(readBody(r, 8192), JsonObject.class);
+                String text = b.has("text") ? b.get("text").getAsString().trim() : "";
+                String type = b.has("type") ? b.get("type").getAsString() : "info";
+                if (text.length() > 300) { json(out, 400, err("annonce trop longue (300 caractères max)")); return; }
+                if (!type.matches("info|evenement|maintenance|maj")) type = "info";
+                store.setAnnonce(text, type);
                 json(out, 200, ok());
             }
             case "/api/launcher" -> {

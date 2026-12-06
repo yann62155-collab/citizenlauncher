@@ -201,6 +201,75 @@ public final class Store {
         return sb.toString();
     }
 
+    // ---------- Actualités du launcher ----------
+
+    private Path newsFile() {
+        return root.resolve("_actualites.json");
+    }
+
+    public synchronized JsonObject news() {
+        try {
+            if (Files.exists(newsFile())) return GSON.fromJson(Files.readString(newsFile()), JsonObject.class);
+        } catch (Exception ignored) { }
+        JsonObject o = new JsonObject();
+        o.addProperty("annonce", "");
+        o.addProperty("annonce_type", "info");
+        o.add("news", new JsonArray());
+        return o;
+    }
+
+    private void saveNews(JsonObject o) throws IOException {
+        o.addProperty("updated", Instant.now().toString());
+        Files.createDirectories(root);
+        Path tmp = root.resolve("_actualites.json.tmp");
+        Files.writeString(tmp, GSON.toJson(o));
+        Files.move(tmp, newsFile(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    /** Ajoute une actualité en tête de liste. server = id d'un serveur ou « all ». */
+    public synchronized void addNews(String server, String type, String title, String text) throws IOException {
+        if (!server.equals("all") && !hasServer(server)) throw new IOException("serveur inconnu : " + server);
+        JsonObject o = news();
+        JsonArray old = o.getAsJsonArray("news");
+        JsonArray list = new JsonArray();
+        JsonObject n = new JsonObject();
+        n.addProperty("id", Long.toString(System.currentTimeMillis(), 36));
+        n.addProperty("server", server);
+        n.addProperty("type", type);
+        n.addProperty("title", title);
+        n.addProperty("text", text);
+        n.addProperty("date", java.time.LocalDate.now().toString());
+        list.add(n);
+        for (int i = 0; i < old.size() && i < 49; i++) list.add(old.get(i));
+        o.add("news", list);
+        saveNews(o);
+    }
+
+    public synchronized void deleteNews(String id) throws IOException {
+        JsonObject o = news();
+        JsonArray list = new JsonArray();
+        boolean found = false;
+        for (var e : o.getAsJsonArray("news")) {
+            if (e.getAsJsonObject().get("id").getAsString().equals(id)) found = true;
+            else list.add(e);
+        }
+        if (!found) throw new IOException("actualité introuvable");
+        o.add("news", list);
+        saveNews(o);
+    }
+
+    /** Annonce en bandeau en haut du launcher (vide = pas de bandeau). */
+    public synchronized void setAnnonce(String text, String type) throws IOException {
+        JsonObject o = news();
+        o.addProperty("annonce", text);
+        o.addProperty("annonce_type", type);
+        saveNews(o);
+    }
+
+    public synchronized String newsPublic() {
+        return GSON.toJson(news());
+    }
+
     // ---------- Mise à jour du launcher ----------
 
     private Path launcherDir() {

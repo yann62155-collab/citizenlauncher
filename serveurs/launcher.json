@@ -1,8 +1,9 @@
 {
-  "_aide": "Configuration distante du Citizen Launcher. Modifie ce fichier sur GitHub : les joueurs voient les changements au prochain démarrage. Les mods se publient sur le panneau http://mc312.boxtoplay.com:30110 (mod citizenmodsadmin).",
+  "_aide": "Configuration distante du Citizen Launcher. Les mods, les actualités, le bandeau d'annonce et les mises à jour du launcher se gèrent dans le panneau http://mc312.boxtoplay.com:30110. Ici : noms, adresses et atouts des serveurs.",
   "launcher_version_min": "3.0.0",
   "annonce": "",
   "launcher_update_url": "http://mc312.boxtoplay.com:30110/launcher/latest.json",
+  "news_url": "http://mc312.boxtoplay.com:30110/launcher/news.json",
   "servers": [
     {
       "id": "citizen",
@@ -49,24 +50,5 @@
       "force_update": false
     }
   ],
-  "news": [
-    {
-      "server": "citizen",
-      "title": "Nouveau launcher Citizen",
-      "text": "Deux univers, un seul launcher : choisis ton aventure.",
-      "date": "2026-12-05"
-    },
-    {
-      "server": "thelastday",
-      "title": "The Last Day arrive bientôt",
-      "text": "La Safe Zone se prépare. Restez à l'écoute.",
-      "date": "2026-12-05"
-    },
-    {
-      "server": "all",
-      "title": "Maintenance",
-      "text": "Aucune maintenance prévue pour le moment.",
-      "date": "2026-12-05"
-    }
-  ]
+  "news": []
 }
