@@ -41,6 +41,20 @@ pub struct ServerDef {
     pub manifest: String,
     #[serde(default)]
     pub force_update: bool,
+    /// « ouvert » (défaut), « developpement » ou « maintenance ».
+    #[serde(default)]
+    pub etat: String,
+}
+
+impl ServerDef {
+    /// Le serveur est-il fermé aux joueurs (en développement ou en maintenance) ?
+    pub fn closed(&self) -> Option<&'static str> {
+        match self.etat.as_str() {
+            "developpement" => Some("EN DÉVELOPPEMENT"),
+            "maintenance" => Some("EN MAINTENANCE"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -264,6 +264,10 @@ impl App {
         if self.s.lock().unwrap().launcher_update.as_ref().map(|u| u.mandatory).unwrap_or(false) {
             return; // mise à jour obligatoire du launcher d'abord
         }
+        if matches!(job, Job::Play) && server.closed().is_some() && !ctx.input(|i| i.modifiers.shift) {
+            self.s.lock().unwrap().messages.insert(server.id.clone(), (false, format!("{} n'est pas encore ouvert. Staff : Maj + clic pour tester.", server.name)));
+            return;
+        }
         let (s, p, c, srv, st) = (self.s.clone(), self.progress.clone(), ctx.clone(), server.clone(), self.settings_for(&server.id));
         {
             let mut g = s.lock().unwrap();
@@ -583,6 +587,13 @@ impl App {
             p.text(rc, Align2::CENTER_CENTER, &srv.ribbon, font, if srv.theme == "apocalypse" { TEXT } else { theme::GOLD });
         }
 
+        if let Some(b) = srv.closed() {
+            let br = Rect::from_min_size(Pos2::new(rect.right() - 16.0 - (24.0 + b.chars().count() as f32 * 8.0), rect.top() + 14.0), Vec2::new(24.0 + b.chars().count() as f32 * 8.0, 28.0));
+            p.rect_filled(br, CornerRadius::same(14), Color32::from_rgba_unmultiplied(14, 16, 22, 230));
+            p.rect_stroke(br, CornerRadius::same(14), Stroke::new(1.5_f32, Color32::from_rgb(230, 180, 70)), egui::StrokeKind::Inside);
+            p.text(br.center(), Align2::CENTER_CENTER, b, theme::ui_bold(12.0), Color32::from_rgb(230, 180, 70));
+        }
+
         // Atouts
         let fy = art.bottom() - 34.0;
         let n = srv.features.len().max(1) as f32;
@@ -595,19 +606,32 @@ impl App {
         // Boutons
         let busy = self.busy();
         let mine = busy.as_deref() == Some(srv.id.as_str());
+        let closed = srv.closed();
+        let staff = ui.input(|i| i.modifiers.shift);
         let btn = Rect::from_min_size(Pos2::new(rect.left() + 26.0, art.bottom() + 20.0), Vec2::new(rect.width() - 26.0 * 2.0 - 66.0, 56.0));
         let resp = ui.interact(btn, ui.id().with((&srv.id, "play")), if busy.is_none() { Sense::click() } else { Sense::hover() });
         let bh = ctx.animate_bool_responsive(ui.id().with((&srv.id, "playh")), resp.hovered() && busy.is_none());
-        let col = if busy.is_some() && !mine { Color32::from_rgb(50, 52, 60) } else { lerp(acc, acc_hi, bh) };
+        let col = if (busy.is_some() && !mine) || (closed.is_some() && !staff) { Color32::from_rgb(50, 52, 60) } else { lerp(acc, acc_hi, bh) };
         p.rect_filled(btn, CornerRadius::same(6), col);
         p.rect_stroke(btn, CornerRadius::same(6), Stroke::new(1.0_f32, Color32::from_white_alpha(40)), egui::StrokeKind::Inside);
-        let label = if mine { "PRÉPARATION…".to_string() } else { format!("JOUER À {}", srv.name) };
+        let label = if mine {
+            "PRÉPARATION…".to_string()
+        } else if closed.is_some() && !staff {
+            "BIENTÔT DISPONIBLE".to_string()
+        } else if closed.is_some() {
+            format!("TESTER {} (STAFF)", srv.name)
+        } else {
+            format!("JOUER À {}", srv.name)
+        };
         let tri = btn.left_center() + Vec2::new(btn.width() / 2.0 - 10.0 - label.len() as f32 * 5.6, 0.0);
-        if !mine {
+        let locked = closed.is_some() && !staff;
+        if !mine && !locked {
             p.add(egui::Shape::convex_polygon(vec![tri + Vec2::new(-8.0, -11.0), tri + Vec2::new(10.0, 0.0), tri + Vec2::new(-8.0, 11.0)], TEXT, Stroke::NONE));
         }
-        p.text(btn.center() + Vec2::new(if mine { 0.0 } else { 14.0 }, 0.0), Align2::CENTER_CENTER, &label, theme::ui_bold(19.0), TEXT);
-        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let text_col = if locked { DIM } else { TEXT };
+        p.text(btn.center() + Vec2::new(if mine || locked { 0.0 } else { 14.0 }, 0.0), Align2::CENTER_CENTER, &label, theme::ui_bold(19.0), text_col);
+        let resp = if locked { resp.on_hover_text("Serveur pas encore ouvert. Staff : Maj + clic pour tester.") } else { resp };
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !locked {
             self.run(ctx, srv, Job::Play);
         }
         let gear = Rect::from_min_size(Pos2::new(btn.right() + 10.0, btn.top()), Vec2::new(56.0, 56.0));
@@ -625,6 +649,7 @@ impl App {
         let msg = self.s.lock().unwrap().messages.get(&srv.id).cloned();
         let (scol, stxt) = match &msg {
             Some((ok, m)) if !mine => (if *ok { GREEN } else { theme::ERR }, m.clone()),
+            _ if srv.closed().is_some() && instance::installed_version(srv).is_none() => (Color32::from_rgb(230, 180, 70), "Ouverture prochainement".to_string()),
             _ => self.install_status(srv),
         };
         p.circle_filled(Pos2::new(btn.left() + 8.0, sy), 7.0, scol);
@@ -729,6 +754,9 @@ impl App {
             self.page = Page::News;
         }
         let news: Vec<remote::News> = self.cfg.news.iter().take(2).cloned().collect();
+        if news.is_empty() {
+            p.text(nr.center() + Vec2::new(0.0, 16.0), Align2::CENTER_CENTER, "Aucune actualité pour le moment.", theme::ui_font(15.0), DIM);
+        }
         let cw = (nr.width() - 22.0 * 2.0 - 16.0) / 2.0;
         for (i, n) in news.iter().enumerate() {
             let r = Rect::from_min_size(Pos2::new(nr.left() + 22.0 + i as f32 * (cw + 16.0), nr.top() + 52.0), Vec2::new(cw, nr.height() - 66.0));
