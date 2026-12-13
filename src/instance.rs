@@ -135,13 +135,7 @@ pub fn prepare(s: &ServerDef, st: &Settings, update: bool, clean_untracked: bool
     Ok((exe, report))
 }
 
-/// Joueur connecté dans Prism (nom, uuid) — lu dans accounts.json, sans toucher aux jetons.
+/// Compte actif (nom, uuid).
 pub fn active_account() -> Option<(String, String)> {
-    let home = prism::installed()?.parent()?.to_path_buf();
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(home.join("accounts.json")).ok()?).ok()?;
-    let accounts = v["accounts"].as_array()?;
-    let pick = accounts.iter().find(|a| a["active"].as_bool() == Some(true)).or_else(|| accounts.first())?;
-    let name = pick["profile"]["name"].as_str()?.to_string();
-    let id = pick["profile"]["id"].as_str().unwrap_or_default().to_string();
-    Some((name, id))
+    prism::accounts().into_iter().find(|a| a.active).map(|a| (a.name, a.id))
 }

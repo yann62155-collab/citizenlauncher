@@ -462,7 +462,7 @@ pub fn fetch_manifest(server: &remote::ServerDef) -> Result<Manifest> {
                 id: server.id.clone(),
                 version: String::new(),
                 minecraft: crate::config::MC_VERSION.into(),
-                neoforge: crate::config::NEOFORGE_VERSION.into(),
+                neoforge: if server.neoforge.is_empty() { crate::config::NEOFORGE_VERSION.into() } else { server.neoforge.clone() },
                 managed_dirs: vec![],
                 files: vec![],
                 force: false,
@@ -470,6 +470,9 @@ pub fn fetch_manifest(server: &remote::ServerDef) -> Result<Manifest> {
             },
         },
     };
+    if !server.neoforge.trim().is_empty() {
+        m.neoforge = server.neoforge.trim().to_string();
+    }
     if let Some(src) = &server.source {
         if src.kind == "updater" && !src.host.is_empty() {
             let base = format!("http://{}:{}", src.host, src.port);

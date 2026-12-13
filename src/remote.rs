@@ -44,6 +44,9 @@ pub struct ServerDef {
     /// « ouvert » (défaut), « developpement » ou « maintenance ».
     #[serde(default)]
     pub etat: String,
+    /// Version NeoForge imposée par le launcher (prioritaire sur le manifeste du panneau).
+    #[serde(default)]
+    pub neoforge: String,
 }
 
 impl ServerDef {

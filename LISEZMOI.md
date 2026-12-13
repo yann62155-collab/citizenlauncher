@@ -50,3 +50,18 @@ Au démarrage, le launcher lit `http://mc312.boxtoplay.com:30110/launcher/latest
 ## Actualités et annonces
 
 Dans le panneau (onglet **📰 ACTUALITÉS**) : publie une actualité (serveur, type Info / Événement / Maintenance / Mise à jour, titre, texte) ou un **bandeau d'annonce** affiché en haut du launcher. Les launchers ouverts les reçoivent en moins d'une minute (lecture de `/launcher/news.json` toutes les 30 secondes).
+
+## Version NeoForge par serveur
+
+Dans `serveurs/launcher.json`, le champ `"neoforge"` d'un serveur impose sa version NeoForge
+(exemple : THE LAST DAY en `21.1.267`). Il passe avant la version réglée dans le panneau.
+Le serveur lui-même doit tourner sur la même version.
+
+## Moteur de jeu invisible
+
+Le joueur ne voit que le launcher Citizen :
+- le jeu se lance sans console ni fenêtre intermédiaire, et le moteur se ferme avec le jeu ;
+- la connexion Microsoft se lance depuis « Mon profil » (ou au premier clic sur JOUER) ;
+  la fenêtre de connexion se referme seule dès que le compte est ajouté ;
+- choix du compte et déconnexion se font dans « Mon profil » ;
+- si le jeu plante, le launcher l'indique avec le nom du rapport de crash.

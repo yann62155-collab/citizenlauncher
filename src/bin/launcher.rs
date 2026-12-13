@@ -1,5 +1,5 @@
 //! Citizen Launcher : deux univers (CITIZEN et THE LAST DAY), chacun dans sa propre instance.
-//! La connexion Microsoft est gérée par le moteur de jeu intégré (Prism Launcher), déjà
+//! La connexion Microsoft est gérée par le moteur de jeu intégré, déjà
 //! approuvé par Mojang : aucune application Azure n'est nécessaire.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -55,6 +55,10 @@ struct Shared {
     panel_news: Option<remote::PanelNews>,
     self_updating: bool,
     self_update_error: Option<String>,
+    /// Serveur dont le jeu est en cours.
+    running: Option<String>,
+    /// Connexion Microsoft en cours depuis la page profil.
+    login_busy: bool,
 }
 
 struct App {
@@ -264,6 +268,10 @@ impl App {
         if self.s.lock().unwrap().launcher_update.as_ref().map(|u| u.mandatory).unwrap_or(false) {
             return; // mise à jour obligatoire du launcher d'abord
         }
+        if matches!(job, Job::Play) && self.s.lock().unwrap().running.is_some() {
+            self.s.lock().unwrap().messages.insert(server.id.clone(), (false, "Le jeu est déjà lancé.".into()));
+            return;
+        }
         if matches!(job, Job::Play) && server.closed().is_some() && !ctx.input(|i| i.modifiers.shift) {
             self.s.lock().unwrap().messages.insert(server.id.clone(), (false, format!("{} n'est pas encore ouvert. Staff : Maj + clic pour tester.", server.name)));
             return;
@@ -281,15 +289,41 @@ impl App {
                     let pinned = instance::is_pinned(&srv);
                     let update = (st.auto_update && !pinned) || srv.force_update || instance::installed_version(&srv).is_none();
                     let (exe, rep) = instance::prepare(&srv, &st, update, false, &p)?;
+                    // Compte Microsoft : connexion pilotée par le launcher si aucun compte.
+                    let accs = prism::accounts();
+                    let acc = match accs.iter().find(|a| a.active) {
+                        Some(a) => a.clone(),
+                        None => prism::login_flow(&p)?,
+                    };
+                    let _ = prism::set_account(Some(&acc.id), None);
+                    s.lock().unwrap().account = Some((acc.name.clone(), acc.id.clone()));
                     p.step(format!("Lancement de {}…", srv.name));
-                    prism::launch(&exe, &srv.instance, &srv.address)?;
+                    let mut child = prism::launch(&exe, &srv.instance, &srv.address)?;
+                    s.lock().unwrap().running = Some(srv.id.clone());
+                    let (s2, c2, id, name, game) = (s.clone(), c.clone(), srv.id.clone(), srv.name.clone(), instance::game_dir(&srv));
+                    let t0 = std::time::SystemTime::now();
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                        let crash = std::fs::read_dir(game.join("crash-reports")).ok().and_then(|rd| {
+                            rd.flatten()
+                                .filter(|e| e.metadata().and_then(|m| m.modified()).map(|t| t > t0).unwrap_or(false))
+                                .map(|e| e.file_name().to_string_lossy().to_string())
+                                .max()
+                        });
+                        let mut g = s2.lock().unwrap();
+                        g.running = None;
+                        if let Some(f) = crash {
+                            g.messages.insert(id, (false, format!("{name} s'est fermé à cause d'un crash (rapport : {f}). Essaie « Réparer » dans les réglages du serveur.")));
+                        }
+                        c2.request_repaint();
+                    });
                     let maj = if rep.added + rep.updated + rep.removed > 0 {
                         format!(" ({} ajouté(s), {} mis à jour, {} retiré(s))", rep.added, rep.updated, rep.removed)
                     } else {
                         String::new()
                     };
                     Ok(format!(
-                        "{} démarre{maj}. La première fois, connecte ton compte Microsoft dans la fenêtre qui s'ouvre.",
+                        "{} démarre{maj}. Bon jeu !",
                         srv.name
                     ))
                 }
@@ -614,8 +648,11 @@ impl App {
         let col = if (busy.is_some() && !mine) || (closed.is_some() && !staff) { Color32::from_rgb(50, 52, 60) } else { lerp(acc, acc_hi, bh) };
         p.rect_filled(btn, CornerRadius::same(6), col);
         p.rect_stroke(btn, CornerRadius::same(6), Stroke::new(1.0_f32, Color32::from_white_alpha(40)), egui::StrokeKind::Inside);
+        let in_game = self.s.lock().unwrap().running.as_deref() == Some(srv.id.as_str());
         let label = if mine {
             "PRÉPARATION…".to_string()
+        } else if in_game {
+            "EN JEU".to_string()
         } else if closed.is_some() && !staff {
             "BIENTÔT DISPONIBLE".to_string()
         } else if closed.is_some() {
@@ -929,17 +966,67 @@ impl App {
             });
             ui.add_space(10.0);
             ui.label(
-                RichText::new("La connexion passe par le moteur de jeu intégré (Prism Launcher), approuvé par Mojang. Ton mot de passe ne passe jamais par le launcher Citizen. Connexion, déconnexion et changement de compte se font dans « Gérer mes comptes » (menu Comptes en haut à droite).")
+                RichText::new("La connexion se fait sur la page officielle de Microsoft : ton mot de passe ne passe jamais par le launcher Citizen.")
                     .color(DIM),
             );
-            ui.add_space(8.0);
-            if ui.button(RichText::new("👤 Gérer mes comptes Microsoft").strong()).clicked() {
-                let p = self.progress.clone();
-                std::thread::spawn(move || {
-                    if let Ok(exe) = prism::ensure(&p) {
-                        let _ = prism::open_accounts(&exe);
+            ui.add_space(10.0);
+            let accounts = citizen::prism::accounts();
+            let running = self.s.lock().unwrap().running.is_some();
+            let login_busy = self.s.lock().unwrap().login_busy;
+            let mut action: Option<(Option<String>, Option<String>)> = None;
+            for a in &accounts {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&a.name).font(theme::ui_bold(17.0)));
+                    if a.active {
+                        ui.label(RichText::new("● utilisé pour jouer").color(GREEN));
+                    } else if ui.add_enabled(!running, egui::Button::new("Utiliser ce compte")).clicked() {
+                        action = Some((Some(a.id.clone()), None));
+                    }
+                    if ui.add_enabled(!running, egui::Button::new("Se déconnecter")).clicked() {
+                        action = Some((None, Some(a.id.clone())));
                     }
                 });
+            }
+            if let Some((u, r)) = action {
+                let _ = citizen::prism::set_account(u.as_deref(), r.as_deref());
+                if r.is_some() {
+                    if let Some(first) = citizen::prism::accounts().first() {
+                        let _ = citizen::prism::set_account(Some(&first.id), None);
+                    }
+                }
+                let mut g = self.s.lock().unwrap();
+                g.account = instance::active_account();
+                g.avatar_png = None;
+            }
+            ui.add_space(8.0);
+            let label = if login_busy {
+                "Connexion en cours…"
+            } else if accounts.is_empty() {
+                "🔑 Se connecter avec Microsoft"
+            } else {
+                "➕ Ajouter un autre compte Microsoft"
+            };
+            if ui.add_enabled(!login_busy && !running && self.busy().is_none(), egui::Button::new(RichText::new(label).strong())).clicked() {
+                let (s, p, c) = (self.s.clone(), self.progress.clone(), ui.ctx().clone());
+                s.lock().unwrap().login_busy = true;
+                std::thread::spawn(move || {
+                    let r = citizen::prism::login_flow(&p);
+                    let mut g = s.lock().unwrap();
+                    g.login_busy = false;
+                    match r {
+                        Ok(a) => {
+                            g.account = Some((a.name, a.id));
+                            g.avatar_png = None;
+                        }
+                        Err(e) => {
+                            g.messages.insert("profil".into(), (false, format!("{e:#}")));
+                        }
+                    }
+                    c.request_repaint();
+                });
+            }
+            if let Some((_, m)) = self.s.lock().unwrap().messages.get("profil").cloned() {
+                ui.label(RichText::new(m).color(Color32::from_rgb(230, 120, 100)));
             }
         });
     }
