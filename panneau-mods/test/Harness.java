@@ -15,6 +15,13 @@ public class Harness {
         Files.writeString(cfg, "port=30199\nmot_de_passe=secret\nurl_publique=http://127.0.0.1:30199\nserveurs=citizen=CITIZEN;thelastday=THE LAST DAY\n");
         Settings s = Settings.load(cfg);
         Store store = new Store(tmp.resolve("data"), s);
+        Path srvCfg = tmp.resolve("srvconfig");
+        Files.createDirectories(srvCfg.resolve("easy_npc/skin/humanoid"));
+        byte[] skin = new byte[4096];
+        new java.util.Random(2).nextBytes(skin);
+        Files.write(srvCfg.resolve("easy_npc/skin/humanoid/c9b0b0d2-40a5-3ceb-961d-08585ade83be.png"), skin);
+        Files.writeString(srvCfg.resolve("secret.properties"), "mot_de_passe=secret");
+        store.setServerConfig(srvCfg);
         PanelServer p = new PanelServer(s, store);
         p.start();
         HttpClient c = HttpClient.newHttpClient();
@@ -40,6 +47,14 @@ public class Harness {
         check(m1.body().contains("mods/Mon Mod+1.jar") && m1.body().contains("\"version\": \"1.1\""), "manifeste THE LAST DAY : " + m1.body());
         var m2 = c.send(HttpRequest.newBuilder(URI.create(base + "/manifest/citizen.json")).build(), HttpResponse.BodyHandlers.ofString());
         check(!m2.body().contains("Mon Mod"), "CITIZEN séparé de THE LAST DAY");
+        check(m2.body().contains("config/easy_npc/skin/humanoid/c9b0b0d2-40a5-3ceb-961d-08585ade83be.png") && m2.body().contains("+s"), "skins des PNJ du serveur dans le manifeste CITIZEN");
+        check(!m1.body().contains("easy_npc"), "skins non envoyés à THE LAST DAY");
+        String skinUrl = m2.body().replaceAll("(?s).*\"url\": \"([^\"]+_serveur[^\"]+)\".*", "$1");
+        var sk = c.send(HttpRequest.newBuilder(URI.create(skinUrl)).build(), HttpResponse.BodyHandlers.ofByteArray());
+        check(sk.statusCode() == 200 && java.util.Arrays.equals(sk.body(), skin), "skin téléchargé");
+        var leak = c.send(HttpRequest.newBuilder(URI.create(base + "/files/citizen/_serveur/secret.properties")).build(), HttpResponse.BodyHandlers.ofString());
+        var leak2 = c.send(HttpRequest.newBuilder(URI.create(base + "/files/citizen/_serveur/easy_npc/skin/..%2F..%2Fsecret.properties")).build(), HttpResponse.BodyHandlers.ofString());
+        check(leak.statusCode() == 404 && leak2.statusCode() == 404, "le reste de config/ n'est pas accessible");
         String url = m1.body().replaceAll("(?s).*\"url\": \"([^\"]+)\".*", "$1");
         var full = c.send(HttpRequest.newBuilder(URI.create(url)).build(), HttpResponse.BodyHandlers.ofByteArray());
         check(java.util.Arrays.equals(full.body(), jar), "téléchargement complet identique");

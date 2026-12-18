@@ -29,6 +29,7 @@ public final class CitizenModsAdmin {
         try {
             Settings settings = Settings.load(FMLPaths.CONFIGDIR.get().resolve("citizenmodsadmin.properties"));
             Store store = new Store(FMLPaths.GAMEDIR.get().resolve("citizen-launcher"), settings);
+            store.setServerConfig(FMLPaths.CONFIGDIR.get());
             panel = new PanelServer(settings, store);
             panel.start();
             LOG.info("Panneau des mods du launcher : {} (mot de passe dans config/citizenmodsadmin.properties)", settings.publicUrl);

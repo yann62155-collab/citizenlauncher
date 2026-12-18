@@ -298,6 +298,10 @@ public final class PanelServer {
     private void serveFile(Request r, OutputStream out) throws IOException {
         String[] p = r.path().substring(7).split("/", 3);
         if (p.length < 3) { send(out, 404, "text/plain", "introuvable"); return; }
+        if (p[1].equals("_serveur")) {
+            servePath(r, out, store.resolveShared(p[0], p[2]));
+            return;
+        }
         servePath(r, out, store.resolve(p[0], p[1], p[2]));
     }
 

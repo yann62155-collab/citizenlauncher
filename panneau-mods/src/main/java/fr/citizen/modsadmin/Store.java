@@ -38,6 +38,47 @@ public final class Store {
         }
     }
 
+    /** Dossier config/ du serveur Minecraft (null dans les tests sans serveur). */
+    private Path serverConfig;
+
+    public void setServerConfig(Path dir) {
+        this.serverConfig = dir;
+    }
+
+    /** Fichiers de config/ du serveur partagés avec les joueurs : chemin relatif à config/ -> fichier. */
+    private List<Map.Entry<String, Path>> sharedFiles(String id) {
+        List<Map.Entry<String, Path>> out = new ArrayList<>();
+        if (serverConfig == null || !id.equals(settings.localServer)) return out;
+        Path base = serverConfig.toAbsolutePath().normalize();
+        for (String sub : settings.sharedConfig) {
+            Path dir = base.resolve(sub).normalize();
+            if (!dir.startsWith(base) || !Files.isDirectory(dir)) continue;
+            try (Stream<Path> w = Files.walk(dir, 6)) {
+                w.filter(Files::isRegularFile).sorted().forEach(f -> {
+                    try {
+                        if (Files.size(f) > 50L * 1024 * 1024) return;
+                    } catch (IOException e) {
+                        return;
+                    }
+                    String rel = base.relativize(f).toString().replace('\\', '/');
+                    if (rel.matches("[A-Za-z0-9 _.+()\\[\\]'&,!@#%=~-]+(/[A-Za-z0-9 _.+()\\[\\]'&,!@#%=~-]+)*")) {
+                        out.add(Map.entry(rel, f));
+                    }
+                });
+            } catch (IOException ignored) { }
+        }
+        return out;
+    }
+
+    /** Fichier partagé du serveur, seulement s'il fait partie des dossiers partagés. */
+    public Path resolveShared(String id, String rel) {
+        String n = rel.replace('\\', '/');
+        for (Map.Entry<String, Path> e : sharedFiles(id)) {
+            if (e.getKey().equals(n)) return e.getValue();
+        }
+        return null;
+    }
+
     public boolean hasServer(String id) {
         return settings.servers.containsKey(id);
     }
@@ -187,6 +228,35 @@ public final class Store {
             f.addProperty("sha256", e.sha256());
             f.addProperty("optional", false);
             files.add(f);
+        }
+        // Fichiers de config du serveur (skins des PNJ…), sauf si le panneau a déjà le même chemin.
+        Set<String> taken = new HashSet<>();
+        for (Entry e : list(id)) taken.add(e.dir() + "/" + e.name());
+        MessageDigest all;
+        try {
+            all = MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IOException(ex);
+        }
+        int shared = 0;
+        for (Map.Entry<String, Path> e : sharedFiles(id)) {
+            String path = "config/" + e.getKey();
+            if (taken.contains(path)) continue;
+            Path f = e.getValue();
+            long size = Files.size(f);
+            String sha = sha256(f, size, Files.getLastModifiedTime(f).toMillis());
+            JsonObject o = new JsonObject();
+            o.addProperty("path", path);
+            o.addProperty("url", settings.publicUrl + "/files/" + id + "/_serveur/" + encodePath(e.getKey()));
+            o.addProperty("size", size);
+            o.addProperty("sha256", sha);
+            o.addProperty("optional", false);
+            files.add(o);
+            all.update((path + sha).getBytes(StandardCharsets.UTF_8));
+            shared++;
+        }
+        if (shared > 0) {
+            m.addProperty("version", m.get("version").getAsString() + "+s" + HexFormat.of().formatHex(all.digest()).substring(0, 8));
         }
         m.add("files", files);
         return GSON.toJson(m);
