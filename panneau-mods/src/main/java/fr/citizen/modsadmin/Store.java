@@ -157,6 +157,7 @@ public final class Store {
             }
         }
         Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        setRemoved(id, dir + "/" + name.replace('\\', '/'), false);
         bump(id, "ajouté : " + dir + "/" + name + " (" + length + " octets)");
     }
 
@@ -167,7 +168,28 @@ public final class Store {
         Path trash = root.resolve(id).resolve(".corbeille").resolve(Instant.now().toString().replace(':', '-')).resolve(dir).resolve(name);
         Files.createDirectories(trash.getParent());
         Files.move(p, trash, StandardCopyOption.REPLACE_EXISTING);
+        if (MANAGED.contains(dir)) setRemoved(id, dir + "/" + name.replace('\\', '/'), true);
         bump(id, "retiré : " + dir + "/" + name);
+    }
+
+    /** Fichiers retirés depuis le panneau : les launchers les enlèvent chez les joueurs. */
+    public synchronized List<String> removed(String id) {
+        List<String> out = new ArrayList<>();
+        JsonObject m = meta(id);
+        if (m.has("retires")) m.getAsJsonArray("retires").forEach(e -> out.add(e.getAsString()));
+        return out;
+    }
+
+    private void setRemoved(String id, String path, boolean on) throws IOException {
+        List<String> list = removed(id);
+        list.remove(path);
+        if (on) list.add(path);
+        while (list.size() > 1000) list.remove(0);
+        JsonObject m = meta(id);
+        JsonArray a = new JsonArray();
+        list.forEach(a::add);
+        m.add("retires", a);
+        saveMeta(id, m);
     }
 
     public record Entry(String dir, String name, long size, String sha256, long modified) {}
@@ -259,6 +281,9 @@ public final class Store {
             m.addProperty("version", m.get("version").getAsString() + "+s" + HexFormat.of().formatHex(all.digest()).substring(0, 8));
         }
         m.add("files", files);
+        JsonArray gone = new JsonArray();
+        removed(id).stream().filter(x -> !taken.contains(x)).forEach(gone::add);
+        m.add("removed", gone);
         return GSON.toJson(m);
     }
 

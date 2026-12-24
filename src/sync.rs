@@ -39,6 +39,9 @@ pub struct Manifest {
     /// Mise à jour obligatoire, même si le joueur a coupé les mises à jour automatiques.
     #[serde(default)]
     pub force: bool,
+    /// Fichiers retirés depuis le panneau : enlevés chez le joueur, même s'ils n'ont pas été posés par le launcher.
+    #[serde(default)]
+    pub removed: Vec<String>,
     /// Manifeste de secours (panneau injoignable, aucune copie) : on ne touche à rien.
     #[serde(skip)]
     pub offline: bool,
@@ -286,6 +289,38 @@ pub fn untracked(game: &Path, m: &Manifest) -> Vec<String> {
     out
 }
 
+/// Fichiers à enlever même s'ils ne viennent pas du launcher : ceux retirés depuis le panneau,
+/// et les anciennes versions d'un mod publié (deux versions du même mod font planter le jeu).
+pub fn obsolete(game: &Path, m: &Manifest) -> Vec<String> {
+    let wanted: std::collections::HashSet<&str> = m.files.iter().map(|f| f.path.as_str()).collect();
+    let stems: std::collections::HashSet<String> = m
+        .files
+        .iter()
+        .filter(|f| f.path.starts_with("mods/"))
+        .map(|f| mod_stem(&f.path[5..]))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let removed: std::collections::HashSet<String> = m.removed.iter().map(|r| r.replace('\\', "/").to_lowercase()).collect();
+    let mut out = vec![];
+    for d in &m.managed_dirs {
+        for e in std::fs::read_dir(game.join(d)).into_iter().flatten().flatten() {
+            if !e.path().is_file() {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            let rel = format!("{d}/{name}");
+            if wanted.contains(rel.as_str()) || rel.ends_with(".part") {
+                continue;
+            }
+            let old_version = d == "mods" && name.to_lowercase().ends_with(".jar") && stems.contains(&mod_stem(&name));
+            if removed.contains(&rel.to_lowercase()) || old_version {
+                out.push(rel);
+            }
+        }
+    }
+    out
+}
+
 /// Met l'instance au niveau du manifeste.
 pub fn sync(game: &Path, m: &Manifest, opts: &Options, progress: &Progress) -> Result<Report> {
     std::fs::create_dir_all(game)?;
@@ -325,6 +360,11 @@ pub fn sync(game: &Path, m: &Manifest, opts: &Options, progress: &Progress) -> R
     let mut to_remove: Vec<String> = st.files.keys().filter(|k| !wanted.contains(*k)).cloned().collect();
     if opts.clean_untracked {
         to_remove.extend(untracked(game, m));
+    }
+    for r in obsolete(game, m) {
+        if !to_remove.contains(&r) {
+            to_remove.push(r);
+        }
     }
 
     // Saving the previous state alongside the backup allows rollback.
@@ -466,6 +506,7 @@ pub fn fetch_manifest(server: &remote::ServerDef) -> Result<Manifest> {
                 managed_dirs: vec![],
                 files: vec![],
                 force: false,
+                removed: vec![],
                 offline: true,
             },
         },
@@ -494,6 +535,10 @@ pub fn fetch_manifest(server: &remote::ServerDef) -> Result<Manifest> {
                     continue;
                 }
                 let path = format!("mods/{}", p[2]);
+                // Retiré depuis le panneau : il ne revient pas par le dossier mods du serveur.
+                if m.removed.iter().any(|r| r.eq_ignore_ascii_case(&path)) {
+                    continue;
+                }
                 m.files.retain(|f| f.path != path);
                 m.files.push(FileEntry {
                     path,

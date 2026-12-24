@@ -96,6 +96,7 @@ fn installe_met_a_jour_reprend_et_revient_en_arriere() {
         managed_dirs: vec!["mods".into()],
         files: vec![entry(port, "mods/a.jar", &a), entry(port, "mods/b b.jar", &b), entry(port, "config/x.toml", &cfgf)],
         force: false,
+        removed: vec![],
         offline: false,
     };
     let r1 = sync::sync(&game, &m1, &Options::default(), &p).expect("installation");
@@ -129,6 +130,18 @@ fn installe_met_a_jour_reprend_et_revient_en_arriere() {
     assert_eq!(std::fs::read(game.join("mods/a.jar")).unwrap(), a);
     assert_eq!(std::fs::read(game.join("mods/b b.jar")).unwrap(), b);
     assert!(sync::load_state(&game).pinned);
+
+    // Retiré depuis le panneau et ancienne version d'un mod : enlevés même sans venir du launcher.
+    std::fs::write(game.join("mods/vieux.jar"), b"ancien").unwrap();
+    std::fs::write(game.join("mods/a-0.9.jar"), b"ancienne version de a").unwrap();
+    let mut m3 = m2.clone();
+    m3.version = "1.3".into();
+    m3.removed = vec!["mods/vieux.jar".into()];
+    assert_eq!(sync::obsolete(&game, &m3).len(), 2);
+    sync::sync(&game, &m3, &Options::default(), &p).expect("retraits du panneau");
+    assert!(!game.join("mods/vieux.jar").exists() && !game.join("mods/a-0.9.jar").exists());
+    assert!(game.join("mods/a.jar").exists());
+    assert_eq!(std::fs::read(game.join("mods/perso.jar")).unwrap(), b"a moi", "mod perso jamais touché");
 
     // Nettoyage avec accord du joueur : le mod perso est mis de côté (pas supprimé).
     sync::sync(&game, &m2, &Options { clean_untracked: true, threads: 2 }, &p).expect("nettoyage");

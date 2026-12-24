@@ -64,7 +64,8 @@ public class Harness {
                 .header("X-Token", token).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
         check(del.statusCode() == 200, "retrait");
         var m3 = c.send(HttpRequest.newBuilder(URI.create(base + "/manifest/thelastday.json")).build(), HttpResponse.BodyHandlers.ofString());
-        check(!m3.body().contains("Mon Mod") && m3.body().contains("\"version\": \"1.2\""), "retiré du manifeste, nouvelle version");
+        check(!m3.body().contains("\"path\": \"mods/Mon Mod+1.jar\"") && m3.body().contains("\"version\": \"1.2\""), "retiré du manifeste, nouvelle version");
+        check(m3.body().matches("(?s).*\"removed\": \\[\\s*\"mods/Mon Mod\\+1.jar\"\\s*\\].*"), "mod retiré annoncé aux launchers : " + m3.body());
         // Actualités
         var n0 = c.send(HttpRequest.newBuilder(URI.create(base + "/launcher/news.json")).build(), HttpResponse.BodyHandlers.ofString());
         check(n0.statusCode() == 200 && n0.body().contains("\"news\": []"), "aucune actualité au départ");

@@ -83,6 +83,7 @@ fn prism_et_deux_instances_separees() {
             managed_dirs: vec!["mods".into()],
             files: vec![],
             force: false,
+            removed: vec![],
             offline: false,
         };
         let game = citizen::instance::write_instance(srv, &m, &Default::default(), &java).expect("instance");
